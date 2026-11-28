@@ -509,8 +509,13 @@ function greySensor(force = false): void {
         /* a sensor never breaks a caller */
     }
 }
-// The first line once start-up settled, whether or not a picture was made.
-(setTimeout(() => greySensor(true), 90_000) as any)?.unref?.(); // unref: a test run must not wait for it
+let sensorStarted = false;
+/** The first `[grey]` line once start-up settled, whether or not a picture was made. From the surface's install, not at import. */
+export function startGreySensor(): void {
+    if (sensorStarted) return;
+    sensorStarted = true;
+    setTimeout(() => greySensor(true), 90_000);
+}
 
 /**
  * Updates full state from backend schema & unlocks.

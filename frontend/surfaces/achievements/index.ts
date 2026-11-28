@@ -9,6 +9,7 @@ import {
     getLocalSchema,
     getLocalUnlocks,
     updateShortcutState,
+    startGreySensor,
 } from "./store";
 
 export { ensureAchievementsStoreHooked, getLocalAchievements, getLocalSchema, getLocalUnlocks };
@@ -34,6 +35,7 @@ export function createAchievementsSurface(d: SurfaceDeps & { log?: (message: str
         ],
         reads: ["achievements"],
         install() {
+            startGreySensor();
             // Steam may not have created the stores yet: retry for a few seconds (moved from index.tsx, M10).
             if (ensureAchievementsStoreHooked()) return;
             let attempts = 0;

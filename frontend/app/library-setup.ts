@@ -105,6 +105,45 @@ export function createLibrarySetup(deps: LibrarySetupDeps): LibrarySetup {
         logger.info("Library Setup: setup marked done (the user ran Detect).");
     }
 
+    let scanRunning: ReturnType<LibrarySetup["scan"]> | undefined;
+    let scanQueued: ReturnType<LibrarySetup["scan"]> | undefined;
+
+    async function scanOnce(): Promise<Awaited<ReturnType<LibrarySetup["scan"]>>> {
+        const collections: Record<string, string[]> = {};
+        for (const s of deps.shortcuts()) {
+            const names = deps.collectionsOf(s.appid);
+            if (names.length > 0) collections[String(s.appid)] = names;
+        }
+        const res = await deps.backend.libraryScan(collections);
+        if (res?.error) return { games: [], platforms: [], error: res.error };
+        const all = asList<SetupGame>(res?.games);
+        const games = deps.ownerOf ? all.filter((g) => !deps.ownerOf!(g.appid)) : all;
+        if (games.length !== all.length) {
+            deps.backend.logEvent("coexist", `library setup leaves out ${all.length - games.length} game(s) another plugin manages`);
+        }
+        return {
+            games: games.map((g) => ({ ...normalize(g), collections: deps.collectionsOf(g.appid) })),
+            platforms: asList<SetupPlatform>(res?.platforms),
+        };
+    }
+
+    function scan(): ReturnType<LibrarySetup["scan"]> {
+        // Guardrail 26 (0.7.6): one library scan at a time. Several panels and listeners asked at once (8thhood's log:
+        // three "[setup] scan" lines in one second, each a full read of the library); a call during a scan shares the one
+        // queued after it, so every caller gets an answer at least as new as its call, and a burst costs two scans at most.
+        if (!scanRunning) {
+            scanRunning = scanOnce().finally(() => {
+                scanRunning = undefined;
+            });
+            return scanRunning;
+        }
+        scanQueued ??= scanRunning.catch(() => undefined).then(() => {
+            scanQueued = undefined;
+            return scan();
+        });
+        return scanQueued;
+    }
+
     return {
         async isDone() {
             const st = await deps.backend.getSetupState().catch(() => undefined);
@@ -153,24 +192,7 @@ export function createLibrarySetup(deps: LibrarySetupDeps): LibrarySetup {
             logger.info(`Library Setup: onboarding ${info.skipped ? "skipped" : "completed"}.`);
         },
 
-        async scan() {
-            const collections: Record<string, string[]> = {};
-            for (const s of deps.shortcuts()) {
-                const names = deps.collectionsOf(s.appid);
-                if (names.length > 0) collections[String(s.appid)] = names;
-            }
-            const res = await deps.backend.libraryScan(collections);
-            if (res?.error) return { games: [], platforms: [], error: res.error };
-            const all = asList<SetupGame>(res?.games);
-            const games = deps.ownerOf ? all.filter((g) => !deps.ownerOf!(g.appid)) : all;
-            if (games.length !== all.length) {
-                deps.backend.logEvent("coexist", `library setup leaves out ${all.length - games.length} game(s) another plugin manages`);
-            }
-            return {
-                games: games.map((g) => ({ ...normalize(g), collections: deps.collectionsOf(g.appid) })),
-                platforms: asList<SetupPlatform>(res?.platforms),
-            };
-        },
+        scan,
 
         async detect(appid, platform) {
             await markDone();

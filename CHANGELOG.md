@@ -25,6 +25,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   a minute at a time. If either stays far above normal for two minutes, the plugin pauses its own background work until
   Steam restarts, and the log says why (`[watchdog]`). Saving `achievements.json` many times in a row is also spaced out
   (at most every 3 seconds; nothing is lost).
+- **Lighter on Steam all the time:** the plugin's seven hooks into how Steam builds its pages now share one, so every
+  element Steam draws passes through one layer of the plugin instead of seven; the library scan that several settings
+  sections asked for at the same moment now runs once for all of them; the check for other plugins' shortcuts runs every
+  10 minutes instead of every minute; and a page watcher that had nothing left to do now stops.
 - **Unlocks show in the Post-Game Summary again on the current Steam client** (1794536281). Steam changed how an unlock
   is handed to the summary, and 0.7.4-beta and 0.7.5-beta logged "Cannot read properties of undefined (reading
   'bAchieved')" and lost the line. Both the old and the new way work now.

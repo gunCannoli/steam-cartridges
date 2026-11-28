@@ -219,8 +219,14 @@ function hideOtherPlaytime(): void {
             observedDocs.add(doc);
             const sweep = () => doc.querySelectorAll("[data-nsp]").forEach((n) => n.remove());
             sweep();
-            new MutationObserver((records) => {
-                if (!deps.hideOtherPlaytime()) return;
+            // Guardrail 26: a document-wide observer, so it disconnects once there is nothing to hide (the setting off, or
+            // the other plugin gone); the next page view attaches it again if needed.
+            const observer = new MutationObserver((records) => {
+                if (!deps.hideOtherPlaytime()) {
+                    observer.disconnect();
+                    observedDocs.delete(doc);
+                    return;
+                }
                 for (const r of records) {
                     for (const n of r.addedNodes) {
                         if (n.nodeType === 1 && (n as Element).hasAttribute("data-nsp")) {
@@ -228,7 +234,8 @@ function hideOtherPlaytime(): void {
                         }
                     }
                 }
-            }).observe(doc.body, { childList: true, subtree: true });
+            });
+            observer.observe(doc.body, { childList: true, subtree: true });
         }
     } catch (err) {
         deps.reportError("playbar", err);

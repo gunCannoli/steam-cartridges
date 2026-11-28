@@ -788,7 +788,7 @@ function startCapturedActivity(): void {
 
 /**
  * ADR-0109: one `[coexist]` line per owning plugin whenever the number of shortcuts it manages changes (start-up once every
- * plugin has loaded, then every minute). Counts only.
+ * plugin has loaded, a minute later, then every 10 minutes). Counts only.
  */
 function watchCoexistence(): void {
     const last = new Map<string, number>();
@@ -807,8 +807,12 @@ function watchCoexistence(): void {
             logger.warn("[coexist] check failed:", err);
         }
     };
+    // Guardrail 26: plugins load at start, so two early looks (8 s, then 1 min) and then one each 10 minutes.
     setTimeout(tick, 8000);
-    setInterval(tick, 60_000);
+    setTimeout(() => {
+        tick();
+        setInterval(tick, 10 * 60_000);
+    }, 60_000);
 }
 
 let capturedActivityDiagnostics: () => unknown = () => ({ active: false });

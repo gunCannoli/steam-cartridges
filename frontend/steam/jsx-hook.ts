@@ -1,4 +1,5 @@
-import { beforePatch, callOriginal, replacePatch } from '@steambrew/client';
+import { callOriginal, replacePatch } from '@steambrew/client';
+import { dispatchJsx, type JsxHandler } from './jsx-dispatch';
 
 /**
  * A self-healing patch on Steam's shared `react/jsx-runtime` (`jsx` / `jsxs`),
@@ -28,7 +29,8 @@ import { beforePatch, callOriginal, replacePatch } from '@steambrew/client';
  * only the timer, anything rendered in the next ≤5 s lost our patch; a queued
  * achievement banner re-rendered by the toast stack fell back to Steam's toast.
  *
- * Handlers run for every element in the client (guardrail 2): keep them O(1).
+ * Handlers run for every element in the client (guardrail 2): keep them O(1). Since 0.7.6 every keepJsxPatched user of this
+ * plugin shares one patch per runtime (jsx-dispatch.ts): one call layer per element instead of one per surface.
  */
 
 type JsxFn = (type: unknown, props: unknown, key?: unknown) => unknown;
@@ -128,40 +130,52 @@ function walk(top: Patched | undefined, target: Patched | undefined): { found: b
     return { found: false, depth };
 }
 
-export function keepJsxPatched(runtime: Runtime, options: JsxHookOptions): { diagnostics(): JsxHookDiagnostics[]; dispose(): void } {
-    const intervalMs = options.intervalMs ?? 5000;
-    const state = {
-        jsx: { patched: undefined as Patched | undefined, unpatch: undefined as (() => void) | undefined, installs: 0, probed: false },
-        jsxs: { patched: undefined as Patched | undefined, unpatch: undefined as (() => void) | undefined, installs: 0, probed: false },
+interface Shared {
+    handlers: JsxHandler[];
+    state: Record<'jsx' | 'jsxs', { patched: Patched | undefined; unpatch: (() => void) | undefined; installs: number; probed: boolean }>;
+    timer: ReturnType<typeof setInterval> | undefined;
+    guard: WriteGuard | null;
+    ensure: () => void;
+    isLive: (name: 'jsx' | 'jsxs') => { live: boolean; depth: number; probed: boolean };
+}
+
+/** One shared patch per runtime in this plugin (guardrail 26: one call layer per element, not one per surface). */
+const shared = new WeakMap<object, Shared>();
+
+function sharedFor(runtime: Runtime, intervalMs: number): Shared {
+    const known = shared.get(runtime);
+    if (known) return known;
+    const sh: Shared = {
+        handlers: [],
+        state: {
+            jsx: { patched: undefined, unpatch: undefined, installs: 0, probed: false },
+            jsxs: { patched: undefined, unpatch: undefined, installs: 0, probed: false },
+        },
+        timer: undefined,
+        guard: null,
+        ensure: () => {},
+        isLive: () => ({ live: false, depth: 0, probed: false }),
     };
 
     function install(name: 'jsx' | 'jsxs'): void {
-        const s = state[name];
-        const patch: { original: JsxFn; unpatch(): void } = options.replaceType
-            ? replacePatch(runtime, name, function (this: unknown, args: unknown[]): unknown {
-                  if (args[0] === SENTINEL) {
-                      s.probed = true;
-                      return callOriginal;
-                  }
-                  const replacement = options.replaceType!(args[0], args[1]);
-                  if (replacement === undefined) return callOriginal;
-                  return patch.original.call(this, replacement, args[1], args[2]);
-              })
-            : beforePatch(runtime, name, (args: unknown[]) => {
-                  if (args[0] === SENTINEL) {
-                      s.probed = true;
-                      return;
-                  }
-                  options.observe?.(args[0], args[1]);
-              });
+        const s = sh.state[name];
+        const patch: { original: JsxFn; unpatch(): void } = replacePatch(runtime, name, function (this: unknown, args: unknown[]): unknown {
+            if (args[0] === SENTINEL) {
+                s.probed = true;
+                return callOriginal;
+            }
+            const replacement = dispatchJsx(sh.handlers, args[0], args[1]);
+            if (replacement === undefined) return callOriginal;
+            return patch.original.call(this, replacement, args[1], args[2]);
+        });
         s.patched = runtime[name] as Patched;
         s.unpatch = () => patch.unpatch();
         s.installs++;
     }
 
     /** Walk first; if the walk ends without finding us (base or a foreign wrapper), probe. */
-    function isLive(name: 'jsx' | 'jsxs'): { live: boolean; depth: number; probed: boolean } {
-        const s = state[name];
+    sh.isLive = (name) => {
+        const s = sh.state[name];
         const w = walk(runtime[name] as Patched, s.patched);
         if (w.found) return { live: true, depth: w.depth, probed: false };
         s.probed = false;
@@ -171,36 +185,50 @@ export function keepJsxPatched(runtime: Runtime, options: JsxHookOptions): { dia
             /* a broken foreign wrapper: treat as not reaching us */
         }
         return { live: s.probed, depth: w.depth, probed: true };
-    }
+    };
 
-    function ensure(): void {
+    sh.ensure = () => {
         for (const name of ['jsx', 'jsxs'] as const) {
-            if (!state[name].patched || !isLive(name).live) install(name);
+            if (!sh.state[name].patched || !sh.isLive(name).live) install(name);
         }
-    }
+    };
 
-    ensure();
-    const timer = setInterval(ensure, intervalMs);
-    // Heal right after any write (e.g. Millennium restoring a stale jsx), not ≤5 s later.
-    const guard = writeGuard(runtime);
-    guard?.onWrite.add(ensure);
+    sh.ensure();
+    // Heal right after any write (e.g. Millennium restoring a stale jsx); the timer is the net for a runtime that cannot
+    // take the guard, so it runs slower when the guard is on.
+    sh.guard = writeGuard(runtime);
+    sh.guard?.onWrite.add(sh.ensure);
+    sh.timer = setInterval(sh.ensure, sh.guard ? Math.max(intervalMs, 30_000) : intervalMs);
+    shared.set(runtime, sh);
+    return sh;
+}
+
+export function keepJsxPatched(runtime: Runtime, options: JsxHookOptions): { diagnostics(): JsxHookDiagnostics[]; dispose(): void } {
+    const sh = sharedFor(runtime, options.intervalMs ?? 5000);
+    const handler: JsxHandler = { observe: options.observe, replaceType: options.replaceType, errors: 0 };
+    sh.handlers.push(handler);
 
     return {
         diagnostics: () =>
             (['jsx', 'jsxs'] as const).map((name) => {
-                const l = isLive(name);
-                return { label: `${options.label}.${name}`, installs: state[name].installs, live: l.live, chainDepth: l.depth, probed: l.probed };
+                const l = sh.isLive(name);
+                return { label: `${options.label}.${name}`, installs: sh.state[name].installs, live: l.live, chainDepth: l.depth, probed: l.probed };
             }),
         dispose: () => {
-            clearInterval(timer);
-            guard?.onWrite.delete(ensure);
+            const i = sh.handlers.indexOf(handler);
+            if (i >= 0) sh.handlers.splice(i, 1);
+            if (sh.handlers.length > 0) return;
+            // the last user: the shared patch goes too
+            if (sh.timer !== undefined) clearInterval(sh.timer);
+            sh.guard?.onWrite.delete(sh.ensure);
             for (const name of ['jsx', 'jsxs'] as const) {
                 try {
-                    state[name].unpatch?.();
+                    sh.state[name].unpatch?.();
                 } catch {
                     /* already gone */
                 }
             }
+            shared.delete(runtime);
         },
     };
 }
