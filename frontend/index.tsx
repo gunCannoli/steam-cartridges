@@ -50,6 +50,8 @@ import { loadStoreItem } from "./sensors/store-item";
 import { createFeatureSwitches, type FeatureId } from "./safety/features";
 import { beginBoot, describePrevious, SURVIVED_MS, UNCLEAN_LIMIT, watchBoot } from "./safety/boot";
 import { createRenderDiag, installRenderDiag, summarizeRecord } from "./safety/render-diag";
+import { installWatchdog } from "./safety/watchdog";
+import { pauseGreyIcons } from "./steam/grey-icon";
 import { lookupStored, toShortcutId, type ShortcutId } from "./kernel/appid";
 import { isFallbackMetadata, type GameMetadata } from "./kernel/record";
 import { achCanAnswer, webCanAnswer } from "./domain/sync-scope";
@@ -1171,6 +1173,13 @@ async function init() {
     });
     try {
         installRenderDiag(renderDiag, { win: window, con: console });
+        // Guardrail 26 (ADR-0119): what Steam's window loads and how long it blocks, a minute at a time; a sustained spike
+        // pauses the plugin's background work for the session, with one line saying why.
+        installWatchdog({
+            log: (message) => bus.emit("surface.report", { area: "watchdog", message }),
+            onTrip: [pauseGreyIcons],
+            win: window,
+        });
         onLoggerProblem((level, args) => renderDiag.reportNote(level, args));
     } catch (e) {
         backend.logEvent("boot", `render diagnostics unavailable: ${String((e as Error)?.message ?? e).slice(0, 80)}`);

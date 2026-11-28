@@ -3,14 +3,9 @@
 import { logger } from "../../logger";
 import type { Events } from "../../kernel/events";
 import { deps } from "./deps";
+import { sessionAchievementArg, type SessionAchievement } from "./session-shape";
 
-export interface SessionAchievement {
-    id: string;
-    name: string;
-    description: string;
-    icon: string;
-    unlockedAt: number;
-}
+export type { SessionAchievement };
 
 /**
  * Feed an unlock into the running game's Post-Game Summary session
@@ -23,17 +18,9 @@ export function addSessionAchievement(appid: number, item: SessionAchievement): 
         const spotlight = (window as any).appSpotlightStore;
         const appData = spotlight?.GetOrCreateAppData?.(appid);
         if (appData?.m_session && typeof appData.m_session.AddAchievement === "function") {
-            appData.m_session.AddAchievement(
-                {
-                    strID: item.id,
-                    strName: item.name,
-                    strDescription: item.description,
-                    strImage: item.icon,
-                    bAchieved: true,
-                    rtUnlocked: item.unlockedAt,
-                },
-                Date.now(),
-            );
+            appData.m_session.AddAchievement(sessionAchievementArg(appid, item), item.unlockedAt);
+            // Steam's own notification path refreshes the summary right after (OnAchievementNotification)
+            spotlight.UpdatePostGameSummaryForApp?.(appData);
         }
     } catch (err) {
         logger.warn("Could not push achievement to spotlight store session:", err);

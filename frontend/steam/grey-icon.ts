@@ -48,10 +48,18 @@ export function greySourceKind(url: string): "memory" | "steam" | "remote" {
 
 const skippedRemote = new Set<string>();
 
+let paused = false;
+/** The load watchdog tripped (safety/watchdog.ts): no new picture is made this session; the ones made stay. */
+export function pauseGreyIcons(): void {
+    paused = true;
+    queue.length = 0;
+}
+
 /** The grey picture, or undefined (not made yet, or it will not be: a remote store picture, a canvas it may not read). */
 export function greyIconOf(url: string): string | undefined {
     const hit = ready.get(url);
     if (hit) return hit;
+    if (paused) return undefined;
     if (failed.has(url) || pending.has(url)) return undefined;
     const kind = greySourceKind(url);
     if (kind === "remote") {

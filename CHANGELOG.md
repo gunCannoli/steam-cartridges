@@ -21,6 +21,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   store's set that is the same as before (it was rewritten up to 15 times a minute); and the Post-Game Summary's check for
   deleted screenshots no longer downloads every screenshot.
 - The log has a `[grey]` line with counts (pictures made, skipped, fetched, rebuilds), so a report shows this work.
+- **A safety brake against slowing Steam down:** the plugin watches what Steam's window loads and how long it stalls,
+  a minute at a time. If either stays far above normal for two minutes, the plugin pauses its own background work until
+  Steam restarts, and the log says why (`[watchdog]`). Saving `achievements.json` many times in a row is also spaced out
+  (at most every 3 seconds; nothing is lost).
+- **Unlocks show in the Post-Game Summary again on the current Steam client** (1794536281). Steam changed how an unlock
+  is handed to the summary, and 0.7.4-beta and 0.7.5-beta logged "Cannot read properties of undefined (reading
+  'bAchieved')" and lost the line. Both the old and the new way work now.
 
 ## [0.7.5-beta] - 2026-11-27
 

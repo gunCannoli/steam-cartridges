@@ -396,6 +396,8 @@ local function on_unload()
       #failed > 0 and table.concat(failed, ", ") or "none",
       #paused > 0 and table.concat(paused, ", ") or "none", require("plog").error_count()))
   end)
+  -- Guardrail 26: a write the spacing deferred reaches the disk before Steam closes
+  pcall(function() require("achievements_store").flush() end)
   logger:info("Backend unloading.")
 end
 

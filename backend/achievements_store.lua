@@ -101,14 +101,43 @@ function M.end_batch()
   return wrote
 end
 
+-- Guardrail 26 (0.7.6, ADR-0119): writes are spaced when they come fast. Past FAST_SAVES saves in a minute, a save less than
+-- MIN_GAP_MS after the last one only marks the file dirty; the next save after the gap, a batch end and the backend's unload
+-- write it (readers always get the in-memory state). One line says when it starts.
+M.FAST_SAVES = 10
+M.MIN_GAP_MS = 3000
+local recent, last_save_ms, spaced, spaced_told = {}, nil, 0, false
+function M.spaced_count() return spaced end
+
 --- save() that a batch may defer.
 local function save_deferrable()
-  if not batching then return save() end
+  if not batching then
+    local t = now_ms()
+    local keep = {}
+    for _, at in ipairs(recent) do if t - at < 60000 then keep[#keep + 1] = at end end
+    recent = keep
+    if #recent >= M.FAST_SAVES and last_save_ms and t - last_save_ms < M.MIN_GAP_MS then
+      dirty, deferred = true, deferred + 1
+      spaced = spaced + 1
+      if not spaced_told then
+        spaced_told = true
+        pcall(function()
+          require("plog").event("store", string.format("achievements.json: %d saves in the last minute; writes are spaced (one each %d s) while it lasts",
+            #recent, math.floor(M.MIN_GAP_MS / 1000)))
+        end)
+      end
+      return
+    end
+    recent[#recent + 1] = t
+    last_save_ms = t
+    dirty, deferred = false, 0
+    return save()
+  end
   dirty, deferred = true, deferred + 1
   if deferred >= BATCH_MAX then M.flush() end
 end
 
-function M._reset() state = nil; batching, dirty, deferred = false, false, 0 end
+function M._reset() state = nil; batching, dirty, deferred = false, false, 0; recent, last_save_ms, spaced, spaced_told = {}, nil, 0, false end
 
 local function to_schema_key(id)
   -- A source's own list: "ra_<game>", "ps3_<id>", "ps4_<id>", "epic_<namespace>", "xbox_<title id>" (ADR-0056), a
