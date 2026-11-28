@@ -160,9 +160,13 @@ async function dropDeletedScreenshots(gameid: string, shots: SteamScreenshot[]):
   const probes = await Promise.all(
     shots.slice(0, 80).map(async (s) => {
       const url = typeof s.strUrl === 'string' ? s.strUrl : '';
-      if (!url) return { status: undefined as number | undefined, img: true };
-      const [status, img] = await Promise.all([deps.probeStatus(url), imageServed(url)]);
-      return { status, img };
+      if (!url) return { status: undefined as number | undefined, img: true, asked: false };
+      // 0.7.6: the image element downloads the whole screenshot into Steam's browser cache, so it only runs when the
+      // cache-free status probe got no answer (the probe itself stops after the headers).
+      const status = await deps.probeStatus(url);
+      const asked = status === undefined;
+      const img = asked ? await imageServed(url) : true;
+      return { status, img, asked };
     }),
   );
   const isGone = (p: { status: number | undefined; img: boolean }) => p.status === 404 || p.status === 410 || (p.status === undefined && !p.img);
@@ -175,7 +179,7 @@ async function dropDeletedScreenshots(gameid: string, shots: SteamScreenshot[]):
     else statusCounts.other += 1;
   }
   // The image element drew it although the server says it is gone: the browser cache, the stale thumbnail itself.
-  const cachedOnly = probes.filter((p) => isGone(p) && p.img).length;
+  const cachedOnly = probes.filter((p) => p.asked && isGone(p) && p.img).length;
   const byProbe = (index: number) => index < probed.length && probed[index] === false;
 
   const probeDropsAll = probed.length > 0 && probed.every((ok) => !ok) && gone.size === 0;

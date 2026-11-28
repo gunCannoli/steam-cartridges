@@ -1,13 +1,23 @@
 // A locked achievement's grey picture. Steam draws a locked achievement from a grey icon and an unlocked one from the colour
 // one; most sources (a store's, a pack's) give only the colour one, which Steam would draw in colour while locked. The grey
 // one is made here, once per picture, in memory only (stored, it would double the achievements file). Until it is ready the
-// colour picture shows and `onReady` runs, so the caller builds the list again.
+// colour picture shows and `onReady` runs with the pictures that became ready, so the caller builds those games again.
+//
+// 0.7.6 (8thhood's report, 2026-11-28): 0.7.4 and 0.7.5 downloaded every locked colour icon of every game at each start,
+// and an Xbox store "icon" is 1920x1080 art of about 5 MB: ~1,000 of them filled Steam's browser cache (htmlcache) with
+// 4-5 GB, evicted and fetched again at the next start, while every finished picture rebuilt every game. Now only a picture
+// that costs nothing to read is greyed: a `data:` URL (already in memory; Third Party sends its icons cropped to 128 px)
+// or one on Steam's own image hosts (small icons). Any other address stays in colour, as in 0.7.3, and is never fetched
+// here. A session budget caps the fetches on top, and `greyStats` counts everything for the log line.
 
 const SIZE = 128;
+/** Network fetches allowed per session, on Steam's own small-icon hosts only (a brake, not an expected count). */
+export const MAX_FETCHES = 400;
 const ready = new Map<string, string>();
 const failed = new Set<string>();
 const pending = new Set<string>();
-const waiting = new Set<() => void>();
+const waiting = new Set<(urls: Set<string>) => void>();
+const justReady = new Set<string>();
 // Pictures are made a few at a time and not while Steam is starting: hundreds at once starved the plugin's other image
 // requests (a store's art failed to fetch at every start).
 const MAX_AT_ONCE = 3;
@@ -18,15 +28,49 @@ let running = 0;
 let pumpTimer: ReturnType<typeof setTimeout> | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-/** The grey picture, or undefined (not made yet, or it cannot be: a picture the canvas may not read). */
+/** Counts since start (booleans and counts only, for the `[grey]` log line). */
+export const greyStats = { made: 0, failed: 0, fetched: 0, skippedRemote: 0, skippedBudget: 0, rebuilds: 0 };
+
+/** Steam's own image hosts: achievement icons there are small (64 px JPEGs). */
+const STEAM_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(steamstatic\.com|steamcdn-a\.akamaihd\.net|steampowered\.com|steamcommunity\.com|steamloopback\.host)\//i;
+
+/**
+ * May this picture be greyed here? (pure)
+ * - "memory": a data: URL, no network;
+ * - "steam": Steam's own small-icon host, one fetch;
+ * - "remote": anything else (a store's CDN, possibly full-size art): never fetched for greying.
+ */
+export function greySourceKind(url: string): "memory" | "steam" | "remote" {
+    if (/^data:image\//i.test(url)) return "memory";
+    if (STEAM_HOSTS.test(url)) return "steam";
+    return "remote";
+}
+
+const skippedRemote = new Set<string>();
+
+/** The grey picture, or undefined (not made yet, or it will not be: a remote store picture, a canvas it may not read). */
 export function greyIconOf(url: string): string | undefined {
     const hit = ready.get(url);
     if (hit) return hit;
-    if (!failed.has(url) && !pending.has(url) && typeof document !== "undefined") {
-        pending.add(url);
-        queue.push(url);
-        pump();
+    if (failed.has(url) || pending.has(url)) return undefined;
+    const kind = greySourceKind(url);
+    if (kind === "remote") {
+        if (!skippedRemote.has(url)) {
+            skippedRemote.add(url);
+            greyStats.skippedRemote++;
+        }
+        return undefined;
     }
+    if (typeof document === "undefined") return undefined;
+    if (kind === "steam" && greyStats.fetched >= MAX_FETCHES) {
+        failed.add(url);
+        greyStats.skippedBudget++;
+        return undefined;
+    }
+    if (kind === "steam") greyStats.fetched++;
+    pending.add(url);
+    queue.push(url);
+    pump();
     return undefined;
 }
 
@@ -42,23 +86,27 @@ function pump(): void {
     }
 }
 
-/** Run `fn` (once, shortly after) when a grey picture became ready. */
-export function whenGreyReady(fn: () => void): void {
+/** Run `fn` (shortly after) with the pictures that became ready since its last run. */
+export function whenGreyReady(fn: (urls: Set<string>) => void): void {
     waiting.add(fn);
 }
 
-function done(): void {
+function done(url: string): void {
+    justReady.add(url);
     if (timer !== undefined) return;
     timer = setTimeout(() => {
         timer = undefined;
+        const urls = new Set(justReady);
+        justReady.clear();
+        greyStats.rebuilds++;
         for (const fn of [...waiting]) {
             try {
-                fn();
+                fn(urls);
             } catch {
                 /* the list is built again next time */
             }
         }
-    }, 400);
+    }, 1000);
 }
 
 function make(url: string): void {
@@ -70,8 +118,12 @@ function make(url: string): void {
         pump();
         if (value) {
             ready.set(url, value);
-            done();
-        } else failed.add(url);
+            greyStats.made++;
+            done(url);
+        } else {
+            failed.add(url);
+            greyStats.failed++;
+        }
     };
     img.onload = () => {
         try {

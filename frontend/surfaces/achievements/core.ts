@@ -92,6 +92,24 @@ export function buildAchievementProgress(
 }
 
 /**
+ * Does Steam's progress entry already say what `achievements` says? (pure; 0.7.6) The same counts, vetted, and a `cache_time`
+ * not older than the game's last play (else Steam asks its server about the shortcut, ADR-0045): then nothing is written.
+ */
+export function progressUnchanged(prev: unknown, achievements: SteamAppAchievements | null, lastPlayed: number): boolean {
+    if (!achievements || !prev || typeof prev !== "object") return false;
+    const p = prev as Partial<AchievementProgress>;
+    const total = achievements.nTotal;
+    return (
+        p.unlocked === achievements.nAchieved &&
+        p.total === total &&
+        p.all_unlocked === (total > 0 && achievements.nAchieved === total) &&
+        p.vetted === true &&
+        typeof p.cache_time === "number" &&
+        p.cache_time >= lastPlayed
+    );
+}
+
+/**
  * What `appDetailsStore.GetAchievements(appid)` should do for one call (K19).
  *
  * Steam's own implementation is `t = GetAppData(e); void 0 === t.details?.achievements.vecHighlight &&

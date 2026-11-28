@@ -13,9 +13,10 @@ import {
 
 export { ensureAchievementsStoreHooked, getLocalAchievements, getLocalSchema, getLocalUnlocks };
 
-export function createAchievementsSurface(d: SurfaceDeps): Surface {
+export function createAchievementsSurface(d: SurfaceDeps & { log?: (message: string) => void }): Surface {
     deps.isEnabled = d.isEnabled;
     deps.reportError = d.reportError;
+    deps.log = d.log;
     return {
         id: "achievements",
         touches: [

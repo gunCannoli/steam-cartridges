@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.7.6-beta] - 2026-11-28
+
+### Fixed
+
+- **Steam no longer downloads gigabytes at every start** (0.7.4-beta and 0.7.5-beta, reported with a large Xbox library):
+  locked achievements were drawn grey by downloading each game's colour icon first, and an Xbox store icon is full-size
+  art of about 5 MB. Over a thousand of them filled Steam's web cache with 4-5 GB, which emptied and filled again at the
+  next start, and Steam lagged meanwhile. Now only small pictures are greyed: the ones already in memory and Steam's own
+  icons. Any other locked icon shows in colour, as in 0.7.3-beta. The space Steam's cache took is freed by Steam itself.
+- **Less work while the plugin starts:** a finished grey picture rebuilds only the game it belongs to, not every game;
+  Steam's achievement progress file is not rewritten when nothing changed; `achievements.json` is not saved again for a
+  store's set that is the same as before (it was rewritten up to 15 times a minute); and the Post-Game Summary's check for
+  deleted screenshots no longer downloads every screenshot.
+- The log has a `[grey]` line with counts (pictures made, skipped, fetched, rebuilds), so a report shows this work.
+
 ## [0.7.5-beta] - 2026-11-27
 
 ### Fixed

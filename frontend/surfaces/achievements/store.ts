@@ -9,10 +9,11 @@ import { buildAchievementProgress, buildAchievementQueries, buildSteamAchievemen
 import { onPinGivenUp, pinQueryData } from "../../steam/query-client";
 import { resolveSingleton } from "../../steam/modules";
 import { achievementIcon, steamIconUrl } from "../../steam/achievement-icon";
-import { greyIconOf, whenGreyReady } from "../../steam/grey-icon";
+import { greyIconOf, greyStats, whenGreyReady } from "../../steam/grey-icon";
+import { progressUnchanged } from "./core";
 
 /** Set by createAchievementsSurface (plan § 7.0 D6); open defaults until then. */
-export const deps: SurfaceDeps = { isEnabled: () => true, reportError: () => {} };
+export const deps: SurfaceDeps & { log?: (message: string) => void } = { isEnabled: () => true, reportError: () => {} };
 
 /**
  * Fail-open (plan § 7.0 D6): wrap an installed hook so a switched-off surface, a throw or a
@@ -300,6 +301,9 @@ function progressMap(): Map<number, unknown> | undefined {
     return m && typeof m.set === "function" ? m : undefined;
 }
 
+let progressWritten = 0;
+let progressSkipped = 0;
+
 function writeProgress(rawId: number, signedId: number, achievements: SteamAppAchievements): void {
     const cache = progressMap();
     if (!cache) {
@@ -325,6 +329,15 @@ function writeProgress(rawId: number, signedId: number, achievements: SteamAppAc
         return;
     }
     const now = Math.floor(Date.now() / 1000);
+    // 0.7.6: an entry that says the same as the one Steam holds is not written again. Each write dirties Steam's cache, and
+    // Steam saves the whole map back to achievement_progress.json; a rebuild loop rewrote it every second (8thhood, 0.7.4).
+    // It is still written when Steam would ask its server (cache_time older than the game's last play, ADR-0045).
+    const lastPlayed = Number((window as any).appStore?.GetAppOverviewByAppID?.(rawId)?.rt_last_time_played) || 0;
+    if (progressUnchanged(cache.get(rawId), achievements, lastPlayed) && progressUnchanged(cache.get(signedId), achievements, lastPlayed)) {
+        progressSkipped++;
+        return;
+    }
+    progressWritten++;
     const unsignedEntry = buildAchievementProgress(achievements, rawId, now);
     const signedEntry = buildAchievementProgress(achievements, signedId, now);
     if (unsignedEntry && signedEntry) {
@@ -455,10 +468,49 @@ export function setShortcutAchievements(
 
 /** The last state given per shortcut: the list is built again when a grey picture becomes ready. */
 const lastState = new Map<number, { nativeAppId: number; schema: AchievementSchemaRecord | undefined; unlocks: Record<string, AchievementUnlockRecord> }>();
-const rebuild = () => {
-    for (const [id, st] of lastState) updateShortcutState(id, st.nativeAppId, st.schema, st.unlocks);
+/** Which shortcuts wait for which grey picture: a ready picture rebuilds only those (0.7.6; it used to rebuild every game). */
+const waitingOn = new Map<string, Set<number>>();
+let gamesRebuilt = 0;
+const rebuild = (urls: Set<string>) => {
+    const ids = new Set<number>();
+    for (const url of urls) {
+        for (const id of waitingOn.get(url) ?? []) ids.add(id);
+        waitingOn.delete(url);
+    }
+    for (const id of ids) {
+        const st = lastState.get(id);
+        if (!st) continue;
+        gamesRebuilt++;
+        updateShortcutState(id, st.nativeAppId, st.schema, st.unlocks);
+    }
+    greySensor();
 };
 whenGreyReady(rebuild);
+
+/**
+ * The `[grey]` line (guardrail: new background work ships with its sensor): what the grey pictures and the progress cache
+ * cost, counts only. At most one line a minute, and only when a count moved, so a loop shows up as a run of lines.
+ */
+let greyLine = "";
+let greyAt = 0;
+function greySensor(force = false): void {
+    const now = Date.now();
+    if (!force && now - greyAt < 60_000) return;
+    const g = greyStats;
+    const line =
+        `made=${g.made} failed=${g.failed} fetched=${g.fetched} skipped-remote=${g.skippedRemote} skipped-budget=${g.skippedBudget} ` +
+        `rebuilds=${g.rebuilds} games-rebuilt=${gamesRebuilt} progress-written=${progressWritten} progress-unchanged=${progressSkipped}`;
+    if (line === greyLine) return;
+    greyLine = line;
+    greyAt = now;
+    try {
+        deps.log?.(line);
+    } catch {
+        /* a sensor never breaks a caller */
+    }
+}
+// The first line once start-up settled, whether or not a picture was made.
+(setTimeout(() => greySensor(true), 90_000) as any)?.unref?.(); // unref: a test run must not wait for it
 
 /**
  * Updates full state from backend schema & unlocks.
@@ -482,7 +534,14 @@ export function updateShortcutState(
     const built = buildSteamAchievements(schema, unlocks, (icon, needsGrey) => {
         const url = steamIconUrl(icon, iconOwner);
         // A locked achievement with no grey picture of its own: Steam draws it grey, so a colour one is greyed here.
-        return achievementIcon(needsGrey && url ? (greyIconOf(url) ?? url) : url, rawId);
+        if (!(needsGrey && url)) return achievementIcon(url, rawId);
+        const grey = greyIconOf(url);
+        if (!grey) {
+            let ids = waitingOn.get(url);
+            if (!ids) waitingOn.set(url, (ids = new Set()));
+            ids.add(rawId);
+        }
+        return achievementIcon(grey ?? url, rawId);
     });
     lastState.set(rawId, { nativeAppId, schema, unlocks });
     if (built) {

@@ -249,8 +249,39 @@ end
 
 --- Atomically updates a schema and shortcut's unlocks in memory, saving once to disk (ADR-0056).
 --- Eliminates redundant back-to-back serialization and disk writes of achievements.json.
+--- Same value, deeply (pure; tables compared key by key, so key order never matters).
+function M.same(a, b)
+  if a == b then return true end
+  if type(a) ~= "table" or type(b) ~= "table" then return false end
+  for k, v in pairs(a) do
+    if not M.same(v, b[k]) then return false end
+  end
+  for k in pairs(b) do
+    if a[k] == nil then return false end
+  end
+  return true
+end
+
+-- 0.7.6: writes skipped because nothing changed (the [store] line on shutdown and the tests read it).
+local unchanged = 0
+function M.unchanged_count() return unchanged end
+
 function M.save_schema_and_sync(shortcut_appid, schema_id, schema, unlocks, source)
   local s = load()
+  -- 0.7.6: a store that pushes the same set at every start (Third Party's Xbox sets: 5 MB rewritten 15 times in a minute,
+  -- 8thhood 2026-11-28) changes nothing, so the whole file is not written again.
+  do
+    local key = tostring(math.floor(tonumber(shortcut_appid) or 0))
+    local sc = s.shortcuts[key]
+    local stored = s.schemas[to_schema_key(schema_id)]
+    -- the stored tables themselves handed back (changed in place by the caller) cannot be compared: those are saved
+    local fresh_tables = (unlocks == nil or not rawequal(unlocks, sc and sc.unlocks)) and (schema == nil or not rawequal(schema, stored))
+    if sc and fresh_tables and sc.schema_appid == schema_id and sc.source == source and M.same(sc.unlocks or {}, unlocks or {})
+      and (not schema or M.same(stored, schema)) then
+      unchanged = unchanged + 1
+      return sc
+    end
+  end
   if schema then
     s.schemas[to_schema_key(schema_id)] = schema
   end
