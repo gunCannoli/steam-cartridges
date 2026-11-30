@@ -105,7 +105,7 @@ function partText(name: string, part: Part<unknown> | undefined): string {
 
 /**
  * The shape of one game's record, in numbers only (no title, no path). The achievements are counted because a malformed
- * entry (a missing name, an icon that is not a string, a percentage that is not a number) is what Steam's own section
+ * entry (a missing id, name or description) is what Steam's own section
  * throws on; the count of malformed entries is the clue a log must carry.
  */
 export function summarizeRecord(record: GameRecord | undefined): string {
@@ -123,14 +123,17 @@ export function summarizeRecord(record: GameRecord | undefined): string {
         let bad = 0;
         let noIcon = 0;
         let hidden = 0;
+        let noPct = 0;
         for (const a of items) {
             const x = a as unknown as Record<string, unknown> | null;
-            if (!x || typeof x.id !== "string" || typeof x.name !== "string" || typeof x.description !== "string" || typeof x.global_pct !== "number") bad++;
+            if (!x || typeof x.id !== "string" || typeof x.name !== "string" || typeof x.description !== "string") bad++;
+            // Optional (a pack's rarity): counted on its own, never as malformed; the surface hands Steam 0 for it.
+            if (!x || typeof x.global_pct !== "number") noPct++;
             if (!x || typeof x.icon !== "string" || x.icon === "") noIcon++;
             if (x && x.hidden === true) hidden++;
         }
         const unlocks = set.unlocks && typeof set.unlocks === "object" ? Object.keys(set.unlocks).length : -1;
-        parts.push(`ach(total=${set.schema?.total ?? "?"}, listed=${items.length}, unlocked=${unlocks}, malformed=${bad}, no-icon=${noIcon}, hidden=${hidden}, native=${set.schema?.native_appid ? "yes" : "no"})`);
+        parts.push(`ach(total=${set.schema?.total ?? "?"}, listed=${items.length}, unlocked=${unlocks}, malformed=${bad}, no-pct=${noPct}, no-icon=${noIcon}, hidden=${hidden}, native=${set.schema?.native_appid ? "yes" : "no"})`);
     }
     const media = record.media?.data?.items;
     if (Array.isArray(media)) parts.push(`media-items=${media.length}`);

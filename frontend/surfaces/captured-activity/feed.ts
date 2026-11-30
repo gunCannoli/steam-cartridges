@@ -47,6 +47,20 @@ let wrapped: { map: Map<number, AppActivity>; set: Map<number, AppActivity>["set
 /** True while this surface itself writes the map: the wrapper must not merge into our own write. */
 let writing = false;
 
+/** A Steam game whose entry Steam was still restoring at a publish: how many times this session (the sensor). */
+let waitedForSteam = 0;
+/** Where the surface's one-line notes go (the plugin's log); nothing until the plugin sets it. */
+let note: (msg: string) => void = () => {};
+export function setFeedNote(fn: (msg: string) => void): void {
+    note = fn;
+}
+
+/** Is Steam restoring this app's entry or fetching its activity now (RestoreActivity / FetchLatestActivityFromServer)? */
+function steamBusy(store: AppActivityStore, appid: number): boolean {
+    const s = store as AppActivityStore & { m_setAppsLoading?: Set<number> };
+    return !!(s.m_setAppsLoading?.has(appid) || s.m_setAppFetchRequested?.has(appid));
+}
+
 function eventsOf(day: AppActivityDay): any[] {
     const e = day.m_rgEvents;
     if (Array.isArray(e)) return [...e];
@@ -183,6 +197,22 @@ function newEntry(store: AppActivityStore, appid: number): AppActivity {
               GetAchievementMapCache: () => "[]",
               GetUserNewsCache: () => [],
               GetGameActivityCache: () => [],
+              // What else Steam's 2026-11 store calls on an entry (MergeLatestActivityFromServer -> LoadDetails, SaveActivity
+              // -> GetActivityCache, MergeActivityHistory, RestoreCachedActivity), as no-ops like steam-cartridges' stand-in:
+              // a Steam fetch that lands on this entry finds every method (Sparks, 0.7.6-beta: "LoadDetails is not a function").
+              m_rtOldestActivityTime: 4294967295,
+              m_rtNewestActivityTime: 0,
+              GetOldestActivityTime() { return this.m_rtOldestActivityTime; },
+              async LoadDetails() { return false; },
+              GetActivityCache: () => [],
+              RestoreAchievementMapFromCache() {},
+              SortEvents() {},
+              m_AchievementMap: new Map(),
+              AddUserNewsEvent() {},
+              AddGameActivityEvent() {},
+              AddNewsEvents() {},
+              DeleteEvent() {},
+              async RequestStoreItems() {},
               m_mapActivityByDay: new Map(),
               get lastAddedEventType() { return this.appActivityByDay?.[0]?.events?.[0]?.eEventType ?? 0; },
               get lastAddedPartnerEvent() { return null; },
@@ -322,6 +352,13 @@ function syncFiles(appid: number, days: readonly CaptureDay[], actor: SteamID): 
     else filesByApp.delete(appid);
 }
 
+/** Write a new entry of this surface's own for an app nobody else has one for, with its captures. */
+function writeOwn(store: AppActivityStore, appid: number, actor: SteamID): void {
+    const fresh = newEntry(store, appid);
+    merge(fresh, appid, actor);
+    write(() => (wrapped?.set ?? store.m_mapAppActivity.set).call(store.m_mapAppActivity, appid, fresh));
+}
+
 /**
  * Show an app's capture days in its feed (an empty list clears it). Idempotent: the same captures on the same entry
  * write nothing. Returns false when Steam's stores are not there yet (nothing was written).
@@ -348,16 +385,27 @@ export function publish(appid: number, days: readonly CaptureDay[]): boolean {
         syncFiles(appid, days, actor);
 
         // A Steam game's entry is Steam's (GetAppActivity also starts its fetch); a shortcut's may be steam-cartridges'.
-        let entry = store.m_mapAppActivity.get(appid) ?? (shortcut ? undefined : store.GetAppActivity(appid));
+        let entry = store.m_mapAppActivity.get(appid);
+        if (!entry && !shortcut) {
+            entry = store.GetAppActivity(appid);
+            // GetAppActivity answers nothing while Steam restores the entry, then its server fetch merges into whatever
+            // entry the map holds when it lands. An entry of ours written now would sit under that merge (Sparks, 0.7.6-beta:
+            // "LoadDetails is not a function", and the game's own news merged into a no-op). Steam sets its own entry
+            // first: the set wrapper merges the captures into it, afterFetch repairs once the fetch is done, and only if
+            // Steam ends with no entry at all does the surface write its own (no merge can be in flight by then).
+            if (!entry && steamBusy(store, appid)) {
+                if (waitedForSteam++ === 0) note("a Steam game's activity was still loading: its captures wait for Steam's own entry (first this session)");
+                afterFetch(appid);
+                return true;
+            }
+        }
         if (entry && ownEntries.has(entry)) {
             // Ours alone: a fresh object, so Steam re-renders it (and a plain fallback is never mutated under Steam).
             if (mergedSig.get(entry) === sig) return true;
             entry = undefined;
         }
         if (!entry) {
-            const fresh = newEntry(store, appid);
-            merge(fresh, appid, actor);
-            write(() => (wrapped?.set ?? store.m_mapAppActivity.set).call(store.m_mapAppActivity, appid, fresh));
+            writeOwn(store, appid, actor);
         } else if (merge(entry, appid, actor)) {
             nudge(store, appid, entry);
         }
@@ -444,6 +492,13 @@ function afterFetch(appid: number): void {
         const busy = !!store && (store.m_setAppsLoading?.has(appid) || store.m_setAppFetchRequested?.has(appid));
         if (!desired.has(appid) || !safety.isEnabled("feed")) return;
         try {
+            const actor = friendStore()?.currentUserSteamID;
+            // Steam is done and left the app without an entry (its restore always sets one; this is the fail-open):
+            // nothing is merging any more, so an entry of ours is safe now. Once, then the loop ends.
+            if (store?.m_mapAppActivity && actor && !busy && !store.m_mapAppActivity.get(appid)) {
+                writeOwn(store, appid, actor);
+                return;
+            }
             repair(appid);
         } catch (err) {
             safety.reportError("feed", err);
@@ -454,8 +509,9 @@ function afterFetch(appid: number): void {
 }
 
 /** For CDP checks: what the surface holds. */
-export function feedDiagnostics(): { apps: Array<{ appid: number; days: number; captures: number }>; wrapped: boolean } {
+export function feedDiagnostics(): { apps: Array<{ appid: number; days: number; captures: number }>; wrapped: boolean; waitedForSteam: number } {
     return {
+        waitedForSteam,
         apps: [...desired.entries()].map(([appid, d]) => ({
             appid,
             days: d.days.length,

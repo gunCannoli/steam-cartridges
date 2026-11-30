@@ -88,8 +88,9 @@ Steam Cartridges only fills the empty ones (and replaces only art it put there i
 
 First run: [Onboarding.md](Onboarding.md). Achievements and what each source needs: [Achievements.md](Achievements.md).
 
-For your screenshots and recordings as "{Username} captured" cards in the Activity feed, install
-[Steam Captured Activity](https://github.com/gunCannoli/steam-captured-activity) next to it.
+For your screenshots and recordings as "{Username} captured" cards in the Activity feed, turn on
+Settings › General › Captured Activity. It replaces the old Steam Captured Activity plugin: while that one is still
+installed, it keeps doing the job and this one stays off, so you can uninstall it.
 
 ## Notes
 

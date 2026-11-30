@@ -38,6 +38,10 @@ local known, known_at, collecting = {}, 0, false
 
 function M.forget_known() known_at = 0 end
 
+--- A stack frame's file extensions, which an email pattern would otherwise take for a domain.
+local CODE_EXT = { js = true, mjs = true, cjs = true, ts = true, tsx = true, jsx = true, lua = true, css = true,
+  html = true, json = true, map = true, wasm = true }
+
 local function known_values()
   local t = (M.deps.now or os.time)()
   if collecting or (known_at ~= 0 and t - known_at < 30) then return known end
@@ -80,7 +84,12 @@ function M.redact(s)
       from = a + #"<hidden>"
     end
   end
-  s = s:gsub("[%w%._%%%+%-]+@[%w%.%-]+%.%a%a+", "<email>")
+  -- An email address, but not a stack frame (`fn@file.js:1:1655`): a frame's "domain" ends in a script's extension.
+  -- Redacting frames hid which file threw an error at every start (Sparks, 0.7.6-beta, 2026-11-30).
+  s = s:gsub("[%w%._%%%+%-]+@[%w%.%-]+%.(%a%a+)", function(ext)
+    if CODE_EXT[ext:lower()] then return nil end
+    return "<email>"
+  end)
   s = s:gsub("([Uu][Ss][Ee][Rr][Dd][Aa][Tt][Aa][\\/])%d+", "%1<id>")
   -- A Steam account id written before the saved values are known (the first line of a session, logged while they load):
   -- "(user 12345678)", "user_id=12345678", "user id: 12345678".

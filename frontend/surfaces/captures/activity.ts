@@ -79,8 +79,8 @@ function getCommunityIconUrl(appid: number, overview: any): string {
  * first time" and, for a mapped game, the native app's news and friend events.
  *
  * The screenshots and recordings Steam captured are not published here: the separate
- * `steam-captured-activity` plugin adds them to the same feed, for Steam games and shortcuts
- * alike (docs/steam-captured-activity.md). Each plugin keeps its own events; this one sets a new
+ * `captured-activity` surface adds them to the same feed, for Steam games and shortcuts
+ * alike (docs/steam-cartridges/captured-activity.md). Each plugin keeps its own events; this one sets a new
  * entry on change and that plugin merges its captures into it.
  */
 
@@ -214,6 +214,53 @@ function guardActivityMap(store: AppActivityStore): void {
         }
         return set.apply(this, arguments as any);
     };
+}
+
+let guardedFetchStore: unknown;
+let fetchesSkipped = 0;
+
+/**
+ * Steam's activity store must never ask its servers about a shortcut. Its MergeLatestActivityFromServer /
+ * MergeActivityHistory put the appid in a protobuf int32 field (`set_filterappid`), and a shortcut's appid is above
+ * 2^31: jspb's writeSignedVarint32 throws "Assertion failed" (Sparks, 0.7.6-beta, after a toast or an open page made
+ * Steam refresh the app). The server has nothing for a shortcut anyway: the call is answered at once, without a request.
+ * Only shortcut appids are touched (one O(1) test per call; Steam's own games go through untouched); fail-open.
+ * `m_setAppFetchRequested` keeps the appid, as publish leaves it, so FetchLatestActivity stays a no-op for it.
+ */
+export function guardServerFetch(store: AppActivityStore | undefined = appActivityStore()): boolean {
+    const s = store as any;
+    if (!s || guardedFetchStore === s) return !!s;
+    let wrappedAny = false;
+    for (const name of ["MergeLatestActivityFromServer", "MergeActivityHistory"]) {
+        const original = s[name];
+        if (typeof original !== "function") continue;
+        const wrapper = function (this: unknown, appid: unknown, ...rest: unknown[]) {
+            try {
+                if (typeof appid === "number" && isShortcutAppId(appid)) {
+                    if (fetchesSkipped++ === 0) deps.report?.(`Steam asked its servers for a shortcut's activity (${name}): answered locally, no request (first this session)`);
+                    return Promise.resolve();
+                }
+            } catch {
+                /* fail open: Steam's own call goes through */
+            }
+            return original.call(this, appid, ...rest);
+        };
+        // A store whose methods cannot be replaced (a frozen or non-writable MobX action) is left as it is, with a line.
+        try {
+            s[name] = wrapper;
+        } catch {
+            /* checked below */
+        }
+        if (s[name] === wrapper) wrappedAny = true;
+    }
+    if (!wrappedAny) deps.report?.("activity store has no MergeLatestActivityFromServer / MergeActivityHistory: shortcut server fetches are not guarded");
+    guardedFetchStore = s;
+    return true;
+}
+
+/** How many shortcut server fetches the guard answered locally this session (diagnostics). */
+export function serverFetchesSkipped(): number {
+    return fetchesSkipped;
 }
 
 /** What the feed last published per app, so an unchanged feed writes nothing (guardrail 17.2). */
@@ -605,6 +652,7 @@ export async function publishActivity(appid: number, gameid: string): Promise<nu
     const previous = actStore.m_mapAppActivity.get(appid);
     if (publishedSignature.get(appid) !== signature || !(previous?.m_mapActivityByDay instanceof Map)) {
         guardActivityMap(actStore);
+        guardServerFetch(actStore);
         publishedEntry.set(appid, appActivity);
         actStore.m_mapAppActivity.set(appid, appActivity);
         publishedSignature.set(appid, signature);

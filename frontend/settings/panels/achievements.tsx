@@ -4,6 +4,7 @@ import { DialogButton, Field, PanelSection } from "@steambrew/client";
 import { useSetting } from "../settings";
 import { backend, type RetroStatusResponse } from "../../ports/backend";
 import { usePanelContext } from "../context";
+import { asList } from "../../kernel/lists";
 import { ActionRow, Blocks, BUTTON_STYLE, ButtonRow, CONTROL_GAP, IconButton, ItemRow, SettingsModal } from "../components";
 import { ADD_SERVICE_SCALE, AddServiceWindow, type Addable } from "./add-service";
 
@@ -46,7 +47,7 @@ export function AchievementsSection() {
         backend
             .getNativePortsStatus()
             .then((res) => {
-                const p = res.ports ?? [];
+                const p = asList<{ id: string; name: string; detected: number }>(res?.ports); // K1: an empty list arrives as {}
                 cachedPorts = p;
                 setPorts(p);
             })

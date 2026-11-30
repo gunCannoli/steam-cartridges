@@ -211,4 +211,42 @@ function M.hash(path)
   return { md5 = md5, console = console, format = "disc" }
 end
 
+--- The entries of a folder inside a disc image's ISO-9660 volume, by its path from the root ("PS3_GAME/TROPDIR"):
+--- a list of { name, is_dir } (version suffix ";1" and the "." / ".." records left out), or nil and a short reason.
+--- Reads the volume descriptor and one directory record per level: a few sectors, whatever the image's size.
+function M.list_dir(path, dir_path)
+  local disc, why = disc_image.open(path)
+  if not disc then return nil, why end
+  local ok, list, reason = pcall(function()
+    local track = (disc.tracks[1] and disc.tracks[1].is_data) and disc.tracks[1] or disc.first_data
+    if not track then return nil, "no_data_track" end
+    local pvd = track.read(track.first_lba + 16)
+    if not pvd or sub(pvd, 1, 6) ~= "\1CD001" then return nil, "not_iso9660" end
+    local block = byte(pvd, 129) + byte(pvd, 130) * 256
+    if block == 0 then block = 2048 end
+    local sector, size = u24(pvd, 159), u32(pvd, 167)
+    for dir in tostring(dir_path):gmatch("[^/\\]+") do
+      local found
+      for e in entries(track, sector, size, block) do
+        if e.is_dir and #e.name == #dir and e.name:lower() == dir:lower() then
+          found = e
+          break
+        end
+      end
+      if not found then return nil, "no_folder" end
+      sector, size = found.extent, found.size
+    end
+    local out = {}
+    for e in entries(track, sector, size, block) do
+      if e.name ~= "\0" and e.name ~= "\1" and e.name ~= "" then
+        out[#out + 1] = { name = (e.name:gsub(";%d+$", "")), is_dir = e.is_dir }
+      end
+    end
+    return out
+  end)
+  disc.close()
+  if not ok then return nil, "disc_error: " .. tostring(list):gsub("^.-:%d+: ", "") end
+  return list, reason
+end
+
 return M

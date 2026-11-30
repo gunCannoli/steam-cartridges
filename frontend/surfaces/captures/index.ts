@@ -2,9 +2,9 @@
 // spotlight, activity and StoreItemCache stores, from Steam's own captures (ADR-0022) and the
 // record. Takes over the kill switches `captures` and `store-cache` (plan § 7.0 D6). The
 // captures in the Activity feed (the "{Username} captured" cards) are the separate
-// steam-captured-activity plugin's (docs/steam-captured-activity.md).
+// captured-activity surface's (docs/steam-cartridges/captured-activity.md).
 import type { Surface, SurfaceDeps } from "../../kernel/surface";
-import { ensureStoreCacheHooked, setAchievementSource, setNativeActivitySource } from "./activity";
+import { ensureStoreCacheHooked, guardServerFetch, setAchievementSource, setNativeActivitySource } from "./activity";
 import { deps } from "./deps";
 import { attachMediaSensors } from "./media-sensor";
 import { onRecordChanged, unpatch } from "./publish";
@@ -49,6 +49,22 @@ export function createCapturesSurface(d: SurfaceDeps & Pick<typeof deps, "activi
             part("store-cache", ensureStoreCacheHooked);
             part("captures", attachMediaSensors);
             part("captures", installTrail);
+            // Before any page or toast makes Steam refresh a shortcut's activity; Steam's store can come later than
+            // start-up, so a few tries (at most 10, 3 s apart), then every publish installs it too.
+            part("captures", () => {
+                let tries = 0;
+                const tryGuard = () => {
+                    if (!deps.isEnabled("captures")) return;
+                    try {
+                        if (guardServerFetch()) return;
+                    } catch (err) {
+                        deps.reportError("captures", err);
+                        return;
+                    }
+                    if (++tries < 10) setTimeout(tryGuard, 3000);
+                };
+                tryGuard();
+            });
         },
         render(appid, record) {
             // Captures are Steam's own data, read live (ADR-0022); the native activity source (a mapped shortcut's

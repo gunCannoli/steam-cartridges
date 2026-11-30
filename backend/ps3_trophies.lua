@@ -21,7 +21,38 @@ M.deps = {
   steam_paths = nil,
   shortcuts = nil,
   store = nil,
+  list_disc_dir = nil, -- fun(image, dir) -> { { name, is_dir } } | nil, reason ; nil = disc_hash.list_dir
 }
+
+--- A disc image's trophy set id (the NPWR folder in its PS3_GAME/TROPDIR), per image path for the session: false when the
+--- image has none. find_trophy_dir runs at every scan and every unlock check, and an image never changes its game.
+local iso_packs = {}
+--- Images whose trophy set has no user-side folder yet, already logged (once per image per session).
+local iso_waiting_noted = {}
+
+--- Forget the per-session disc image answers (tests).
+function M.reset_cache()
+  iso_packs, iso_waiting_noted = {}, {}
+end
+
+local function iso_pack(image)
+  local hit = iso_packs[image]
+  if hit ~= nil then return hit or nil end
+  local list_dir = M.deps.list_disc_dir or require("disc_hash").list_dir
+  local ok, list, why = pcall(list_dir, image, "PS3_GAME/TROPDIR")
+  local id = false
+  for _, e in ipairs(ok and type(list) == "table" and list or {}) do
+    if e.is_dir and tostring(e.name):match("^NPWR%d+_%d+$") then
+      id = e.name
+      break
+    end
+  end
+  iso_packs[image] = id
+  -- No path or name: the set id is the game's public trophy list id.
+  logger:info(string.format("RPCS3: disc image read, trophy set %s%s", id or "not found",
+    id and "" or (" (" .. tostring(ok and (why or "no NPWR folder in PS3_GAME/TROPDIR") or "read error") .. ")")))
+  return id or nil
+end
 
 local function file_exists(p)
   if not p or p == "" then return false end
@@ -211,6 +242,22 @@ function M.find_trophy_dir(cmd, launch_options)
     end
   end
 
+  -- A disc image (RPCS3 boots a PS3 .iso): no game folder to look in, so the set id is read from the image's
+  -- PS3_GAME/TROPDIR. RPCS3 installs that set user-side on the game's first boot, where the split layout below finds the
+  -- schema and the unlocks (Sparks, 0.7.6-beta: "I get the achievement on rpcs3 but not steam").
+  local iso_image
+  if not schema_dir and not pack_id then
+    for _, p in ipairs(candidates) do
+      if p:lower():match("%.iso$") and file_exists(p) then
+        local id = iso_pack(p)
+        if id then
+          pack_id, iso_image = id, p
+          break
+        end
+      end
+    end
+  end
+
   -- User-side trophy roots (TROPUSR.DAT, and the schema when the game side has none)
   local user_roots = {}
   local seen_roots = {}
@@ -271,6 +318,11 @@ function M.find_trophy_dir(cmd, launch_options)
   end
 
   if not schema_dir then
+    if iso_image and not iso_waiting_noted[iso_image] then
+      iso_waiting_noted[iso_image] = true
+      logger:info(string.format("RPCS3: trophy set %s from the disc image is not installed in any RPCS3 user folder yet "
+        .. "(%d trophy roots looked at): start the game once in RPCS3", pack_id, #user_roots))
+    end
     return nil
   end
 

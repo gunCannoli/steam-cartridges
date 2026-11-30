@@ -36,7 +36,9 @@ export function buildSteamAchievements(
             bAchieved: isUnlocked,
             rtUnlocked: unlock?.unlocked_time ?? 0,
             bHidden: item.hidden === true,
-            flAchieved: item.global_pct,
+            // A pack's `rarity` is optional, so a percentage can be missing: Steam's own components default it to 0
+            // (`percentGlobalUnlocked = 0`) and its sort subtracts it, so it always gets a number (Sparks, 0.7.6-beta).
+            flAchieved: typeof item.global_pct === "number" && Number.isFinite(item.global_pct) ? item.global_pct : 0,
         };
 
         if (isUnlocked) {

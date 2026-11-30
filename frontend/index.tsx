@@ -722,7 +722,7 @@ function oldCapturesPluginLoaded(): boolean {
 
 /** Wire the captured-activity feature once; its toggle and the old plugin decide, at every read, whether it shows anything. */
 function startCapturedActivity(): void {
-    const surface = createCapturedActivitySurface(surfaceDeps);
+    const surface = createCapturedActivitySurface(surfaceDeps, (message) => bus.emit("surface.report", { area: "captures", message }));
     runner.register(surface);
     const active = () => features.isEnabled("captured-activity") && capturedActivityActive(setting("capturedActivity") === true, oldCapturesPluginLoaded());
     const publisher = createCapturedActivity({
@@ -752,6 +752,7 @@ function startCapturedActivity(): void {
     });
     capturedActivityDiagnostics = () => ({ active: active(), oldPluginLoaded: oldCapturesPluginLoaded(), tracked: publisher.tracked(), surface: surface.diagnostics() });
     capturedActivitySweep = () => publisher.sweep();
+    capturedActivityView = (appid) => publisher.viewed(appid);
 
     let started = false;
     const begin = () => {
@@ -817,8 +818,10 @@ function watchCoexistence(): void {
 
 let capturedActivityDiagnostics: () => unknown = () => ({ active: false });
 let capturedActivitySweep: () => Promise<void> = async () => {};
-/** For CDP checks: what the captured-activity feature holds, and its sweep on demand. */
-export const capturedActivity = { diagnostics: () => capturedActivityDiagnostics(), sweepNow: () => capturedActivitySweep() };
+let capturedActivityView: (appid: number) => unknown = () => undefined;
+/** For CDP checks: what the captured-activity feature holds, its sweep on demand, and one app's read as a page view does it
+ * (tests/live/probes/captured_activity_race.mjs). */
+export const capturedActivity = { diagnostics: () => capturedActivityDiagnostics(), sweepNow: () => capturedActivitySweep(), viewed: (appid: number) => capturedActivityView(appid) };
 
 async function init() {
     const extensionApi = initGlobalExtensionAPI();
@@ -999,7 +1002,7 @@ async function init() {
 
     // ===== Captures (surfaces/captures, plan M3.2) =====
     // Post-Game Summary, a shortcut's activity feed and StoreItemCache immunity (store-cache). The captures in
-    // the feed are the steam-captured-activity plugin's (docs/steam-captured-activity.md).
+    // the feed are the captured-activity surface's (docs/steam-cartridges/captured-activity.md).
     runner.register(
         createCapturesSurface({
             ...surfaceDeps,

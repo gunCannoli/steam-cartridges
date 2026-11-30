@@ -7,6 +7,36 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.7.7-beta] - 2026-11-30
+
+### Fixed
+
+- **RPCS3 trophies now reach Steam for games launched from a disc image (`.iso`).** A shortcut that runs
+  `rpcs3.exe --no-gui "<game>.iso"` now gets its trophies. Before, only an installed game (`EBOOT.BIN`) or a game folder was recognised, so a disc image
+  showed no achievements on Steam even when RPCS3 unlocked them. The game's trophy set is read from the image's
+  `PS3_GAME/TROPDIR` (a few sectors, once per session), and the schema and unlocks come from the folder RPCS3 fills on the
+  game's first boot. The log says `RPCS3: disc image read, trophy set NPWR…`, or that the set is not installed yet:
+  start the game once in RPCS3.
+- **A Steam game's Activity feed no longer loses Steam's own news when captured activity is on.** Opening the feed while
+  Steam was still loading it made the plugin write a placeholder of its own, and Steam's server fetch then merged into
+  that placeholder. Steam's news and friend activity for the game were lost, and the log showed
+  `LoadDetails is not a function`. The feed now waits for Steam's own entry and adds the captures to it. Only if Steam
+  ends with no entry at all does it write its own. The placeholder also answers every method Steam's store calls. A
+  `[captures] a Steam game's activity was still loading` line is logged the first time this happens in a session.
+- **Steam no longer asks its servers about a non-Steam game's activity.** A toast or an open page could make Steam
+  refresh a shortcut's activity, and it put the appid in a field too small for it (`Assertion failed ...
+  writeSignedVarint32` in the log). Those calls are now answered at once without a request, and Steam games are not
+  touched. A `[activity] Steam asked its servers for a shortcut's activity ... answered locally` line is logged once a
+  session.
+- **Achievement Packs without `rarity` give Steam a number.** The percentage went to Steam as `undefined`; it is now 0,
+  the default Steam's own components use. The render log line counts a missing percentage as `no-pct=` instead of
+  `malformed=`, so a valid pack no longer reads as broken.
+- **Stack traces in the log keep their file names.** The privacy filter took `function@file.js` for an email address
+  and blanked it, which hid which file threw an error. Real email addresses are still hidden.
+- Two more backend lists are read with `asList`, so an empty one can no longer crash its panel: the Achievement Packs
+  status (Settings › Achievements) and a game's rejected Steam Store matches (the game editor). Neither was reported;
+  both were found in the sweep after a third-party crash (guardrail 21).
+
 ## [0.7.6-beta] - 2026-11-28
 
 ### Fixed

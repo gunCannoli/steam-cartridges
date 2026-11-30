@@ -6,7 +6,7 @@
 import type { Surface, SurfaceDeps } from "../../kernel/surface";
 import type { CaptureDay } from "../../kernel/captures";
 import { setDeps } from "./context";
-import { clear, feedDiagnostics, needsRepair, publish } from "./feed";
+import { clear, feedDiagnostics, needsRepair, publish, setFeedNote } from "./feed";
 import { cardsJsxDiagnostics, installActivityCardsPatch } from "./cards";
 import { headlineJsxDiagnostics, installHeadlinePatch } from "./headline";
 import { onWindowClosed, onWindowOpened } from "./bpm-style";
@@ -22,8 +22,10 @@ export interface CapturedActivitySurface extends Surface {
     diagnostics(): unknown;
 }
 
-export function createCapturedActivitySurface(deps: SurfaceDeps): CapturedActivitySurface {
+/** `note`: where the surface's sensor lines go (the plugin's log). */
+export function createCapturedActivitySurface(deps: SurfaceDeps, note?: (msg: string) => void): CapturedActivitySurface {
     setDeps(deps);
+    if (note) setFeedNote(note);
     let installed = false;
     return {
         id: "captured-activity",

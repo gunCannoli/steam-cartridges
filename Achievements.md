@@ -161,8 +161,11 @@ RPCS3's trophy save (`TROPUSR.DAT`).
 
 1. **The game's `EBOOT.BIN` (or its `PS3_GAME` folder) in the shortcut's command**, for example
    `"C:\Emulators\RPCS3\rpcs3.exe" --no-gui "D:\PS3\Game\PS3_GAME\USRDIR\EBOOT.BIN"`.
+   **Or a disc image:** `"C:\Emulators\RPCS3\rpcs3.exe" --no-gui "D:\PS3\Game.iso"`. The trophy set is read from inside
+   the image; start the game once in RPCS3 so it installs the trophies, then open the game's page in Steam.
 2. **The game's trophy data next to it:** a `TROPDIR` folder (in `PS3_GAME`, or up to two folders above the `EBOOT.BIN`)
-   holding `TROPCONF.SFM`.
+   holding `TROPCONF.SFM`, or the copy RPCS3 keeps in its `dev_hdd0/home/<user>/trophy` folder (installed games and disc
+   images).
 3. **RPCS3's own trophy saves**, created when you earn trophies in it.
 
 RPCS3's log is also read while you play. This source is built from RPCS3's documented formats and is not yet tested on

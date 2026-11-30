@@ -6,6 +6,7 @@ import { toShortcutId } from "../kernel/appid.ts";
 import type { GameMetadata, Identity, Part, RecordStore, Route } from "../kernel/record";
 import type { backend as Backend, StoreCandidate, StoreMapping } from "../ports/backend";
 import { applyDraft, type MetadataDraft } from "../domain/metadata-edit.ts";
+import { asList } from "../kernel/lists.ts";
 
 /** A game found by id, shown for the user to confirm before it is saved (ADR-0079). */
 export interface LinkPreview {
@@ -114,7 +115,7 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
                 custom: metadata.custom_override === true,
                 linked: metadata.linked ?? null,
                 link: mapping?.mapping ?? null,
-                rejected: mapping?.rejected ?? [],
+                rejected: asList<number>(mapping?.rejected), // K1: an empty list arrives as {}
             };
         },
 
