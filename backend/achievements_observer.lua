@@ -191,13 +191,15 @@ function M.trophy_files(schema, sc_match, exe_dir)
   local out = {}
   local cmd, opts = sc_match and sc_match.exe or exe_dir, sc_match and sc_match.launch_options
   if schema and schema.ps3_title_id then
-    local dir = require("ps3_trophies").find_trophy_dir(cmd, opts)
+    -- The stored set id first (a game matched by title has no id in its command), the shortcut name as a fallback.
+    local dir = require("ps3_trophies").find_trophy_dir(cmd, opts, { names = { sc_match and sc_match.name }, pack_id = schema.ps3_title_id })
     local usr_path = type(dir) == "table" and dir.unlocks_path or (dir and (dir .. "/TROPUSR.DAT"))
     if usr_path and file_exists(usr_path) then out[#out + 1] = usr_path end
   end
   if schema and schema.ps4_title_id then
     local ps4 = require("ps4_trophies")
-    for _, p in ipairs(ps4.find_save_files(ps4.find_trophy_dir(cmd, opts), schema.ps4_npcommid) or {}) do
+    local hint = { names = { sc_match and sc_match.name }, npcommid = schema.ps4_npcommid }
+    for _, p in ipairs(ps4.find_save_files(ps4.find_trophy_dir(cmd, opts, hint), schema.ps4_npcommid) or {}) do
       out[#out + 1] = p
     end
   end

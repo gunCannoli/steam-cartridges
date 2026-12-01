@@ -34,6 +34,9 @@ simply has no achievements section, and nothing is requested for it.
 | 7 | RetroAchievements | the shortcut's command names a ROM file that exists | a RetroAchievements account |
 | 8 | Achievement packs | a pack in your packs folder matches the shortcut's program | a pack file ([Achievement-Packs.md](Achievement-Packs.md)) |
 
+**Every game needs a Yes in Library Setup's Games step first** (Settings › Library Setup). A game added after you ran
+it gets no achievements, from any source, until you run Library Setup again and confirm it.
+
 Unlocks reach Steam two ways: when you open the game's page (what the source has now), and **while you play**, when
 Steam Cartridges watches the source's files or the emulator's log and shows Steam's own unlock toast.
 
@@ -166,7 +169,11 @@ RPCS3's trophy save (`TROPUSR.DAT`).
 2. **The game's trophy data next to it:** a `TROPDIR` folder (in `PS3_GAME`, or up to two folders above the `EBOOT.BIN`)
    holding `TROPCONF.SFM`, or the copy RPCS3 keeps in its `dev_hdd0/home/<user>/trophy` folder (installed games and disc
    images).
-3. **RPCS3's own trophy saves**, created when you earn trophies in it.
+3. **RPCS3's own trophy saves**, created when you earn trophies in it. If you moved RPCS3's `dev_hdd0` folder
+   (`config/vfs.yml`), it is found there too.
+
+When the shortcut's command does not lead to the game's trophy set, the set is matched by title: the shortcut's name (or
+the game file's name) against the titles of the sets RPCS3 installed, only when they name the same game.
 
 RPCS3's log is also read while you play. This source is built from RPCS3's documented formats and is not yet tested on
 a real installation; please report what you see.
@@ -178,10 +185,11 @@ shadPS4's trophy save.
 
 ### What you need
 
-1. **The game in the shortcut's command:** its `eboot.bin` path, or its title id (`CUSA00000`).
-2. **A trophy XML** (`TROP.XML` or `TROPCONF.SFM`) in one of these places: shadPS4's `user\trophy\<title id>` folder (in
-   `%APPDATA%\shadPS4` or next to the shadPS4 program), or the game folder's `trophy` or `sce_sys\trophy` folder.
-3. **shadPS4's trophy saves**, created when you earn trophies in it.
+1. **shadPS4 in the shortcut's command**, and the game: its `eboot.bin` path, or its title id (`CUSA00000`).
+2. **The trophy list shadPS4 keeps**: current builds keep it in `trophy\<NPWR…>\Xml\TROP.XML` in shadPS4's user folder
+   (`%APPDATA%\shadPS4`, or `user` next to the shadPS4 program), found by the game's title; older builds used
+   `user\trophy\<title id>`. A trophy XML in the game folder's `trophy` or `sce_sys\trophy` folder works too.
+3. **shadPS4's trophy saves** (`home\1000\trophy\<NPWR…>.xml`), created when you earn trophies in it.
 
 shadPS4's log is also read while you play. Like RPCS3, this source is not yet tested on a real installation.
 

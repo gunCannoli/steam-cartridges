@@ -94,11 +94,17 @@ function M.shadps4_unlocked(xml)
   local out = {}
   for tag in (xml or ""):gmatch("<trophy%s[^>]*>") do
     local id = tag:match('%sid="(%d+)"')
-    local state = tag:match('%sunlockstate="(%a+)"')
-    if id and state and state:lower() == "true" then
+    local state = tag:match('%sunlockstate="(%w+)"')
+    if id and state and (state:lower() == "true" or state == "1") then
       local ts = tonumber(tag:match('%stimestamp="(%d+)"') or "")
-      -- shadPS4 writes milliseconds since the Unix epoch on some builds, seconds on others.
-      if ts and ts > 100000000000 then ts = math.floor(ts / 1000) end
+      -- shadPS4 writes Unix seconds (current builds), Unix milliseconds on some builds, or the PS4 clock: microseconds
+      -- since 2008-01-01 (older builds; PlayniteAchievements' ShadPS4Scanner). A 2024 date is ~1.7e9 s, ~1.7e12 ms and
+      -- ~5e14 PS4-clock us, so the size tells them apart. The PS4 clock was read as milliseconds (a wrong date).
+      if ts and ts >= 1e14 then
+        ts = 1199145600 + math.floor(ts / 1e6)
+      elseif ts and ts > 100000000000 then
+        ts = math.floor(ts / 1000)
+      end
       local t = { unlocked_time = (ts and ts > 0) and ts or os.time() }
       out[tostring(tonumber(id))] = t
       out[string.format("%03d", tonumber(id))] = t

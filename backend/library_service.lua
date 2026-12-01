@@ -224,13 +224,19 @@ local function row(e, collections)
     if not st or (not st.source and not st.schema_appid) then
       local ok_snp, snp = pcall(require, "src_native_ports")
       if ok_snp and (not choice or choice.achievements ~= "none") then
+        local ach = require("ach_service")
         if snp.supports(e) or snp.pack_supports(e) then
-          require("ach_service").ensure(appid)
-          st = require("achievements_store").get_state(appid)
-          if choice and not choice.achievements and st and st.source then
-            choice.achievements = st.source
-            choices.set(appid, choice, M.deps.now())
-          end
+          ach.ensure(appid)
+        elseif choices.may_fetch(appid) and ach.local_supported(appid) then
+          -- A confirmed game an emulator's own files answer (RPCS3, shadPS4, Vita3K, Xenia): asked here too, local
+          -- sources only (the list stays offline). Before, it showed "Achievements missing" until its page was opened,
+          -- and never for a game the routing rules leave out of the sync (Sparks, 0.7.7-beta).
+          ach.ensure_local(appid)
+        end
+        st = require("achievements_store").get_state(appid)
+        if choice and not choice.achievements and st and st.source then
+          choice.achievements = st.source
+          choices.set(appid, choice, M.deps.now())
         end
       end
     end

@@ -43,6 +43,9 @@ end
 -- A forced lookup answered from disk only is worth one line per game per session: without it a "Fetch now"
 -- that fetches nothing (the setup gate, or a game the user never validated) succeeds silently.
 local forced_disk_logged = {}
+-- A game not confirmed in Library Setup's Games step gets no achievements (ADR-0086, kept by ADR-0121): one line per game
+-- per session, so a report of "no achievements" says why (Sparks, 0.7.7-beta: the log said nothing).
+local unconfirmed_logged = {}
 
 RPC.EnsureFresh = method("EnsureFresh", function(data)
   local appid = need(data, "appid")
@@ -60,6 +63,14 @@ RPC.EnsureFresh = method("EnsureFresh", function(data)
     may_fetch = type(pushed) == "table" and pushed.fill ~= false
   end
   if not gate_open or not may_fetch then ctx.noNetwork = true end
+  if gate_open and not may_fetch and data.context and data.context.noNetwork ~= true and not unconfirmed_logged[appid] then
+    unconfirmed_logged[appid] = true
+    pcall(function()
+      local c = require("choices_store").get(appid)
+      require("plog").event("ach", "game " .. tostring(appid) .. ": not confirmed in Library Setup (Games step, state="
+        .. tostring(c and c.kind or "no answer") .. "): no achievements or game info fetched until it is")
+    end)
+  end
   if ctx.force and (not gate_open or not may_fetch) and not forced_disk_logged[appid] then
     forced_disk_logged[appid] = true
     local why = not gate_open and "library setup not finished" or "game not validated in library setup"

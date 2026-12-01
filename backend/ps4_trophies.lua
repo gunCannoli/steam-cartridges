@@ -177,7 +177,27 @@ function M.find_save_files(trop_dir, npcommid)
 end
 
 --- Locates the trophy directory for a given shadPS4 game path
-function M.find_trophy_dir(cmd, launch_options)
+--- shadPS4 commands already logged (matched by title, or nothing found): once per command per session.
+local title_noted, none_noted = {}, {}
+
+--- Forget the per-session notes (tests).
+function M.reset_notes()
+  title_noted, none_noted = {}, {}
+end
+
+--- Current shadPS4 (read in its source, 2026-11): a game's trophy list is `<user>/trophy/<NPWR...>/Xml/TROP.XML` (or the
+--- TROP_XX.XML of the console language), keyed by the NP communication id, and the unlocks are a save file
+--- `<home>/<user id>/trophy/<NPWR...>.xml` (find_save_files). The folder holding TROP.XML for a set folder, or nil.
+local function xml_dir_of(set_dir)
+  for _, d in ipairs({ set_dir .. "/Xml", set_dir }) do
+    if file_exists(d .. "/TROP.XML") then return d end
+  end
+  return nil
+end
+
+--- `hint` (optional): { names = { shortcut name, ... }, npcommid = "NPWR..." (stored) }: current shadPS4 keys trophies by
+--- the NP communication id, which no command holds, so a stored id is used first and the title matches otherwise.
+function M.find_trophy_dir(cmd, launch_options, hint)
   local full = (tostring(cmd or "") .. " " .. tostring(launch_options or "")):gsub("\\", "/")
   local candidates = {}
   for q in full:gmatch('"([^"]+)"') do
@@ -222,6 +242,8 @@ function M.find_trophy_dir(cmd, launch_options)
   for _, d in ipairs(installs) do
     root_dirs[#root_dirs + 1] = d .. "/user/trophy"
     root_dirs[#root_dirs + 1] = d .. "/home/1000/trophy"
+    -- A per-user install (%APPDATA%/shadPS4, ~/.local/share/shadPS4) is itself the user folder: <install>/trophy.
+    root_dirs[#root_dirs + 1] = d .. "/trophy"
   end
 
   -- 1. If we have a CUSA ID, check root_dirs/[CUSA_ID]
@@ -253,13 +275,78 @@ function M.find_trophy_dir(cmd, launch_options)
     end
   end
 
-  -- 3. Check any existing folder in root_dirs
+  -- 3. Current builds: <user>/trophy/<NPWR...>/Xml. A stored id first, then the id the game's own sce_sys/npbind.dat
+  -- names (exact: PlayniteAchievements' ShadPS4 provider reads it the same way), then the game by title (trophy_match.lua).
+  local npbind_id
+  for _, c in ipairs(candidates) do
+    if not npbind_id and c:lower():find("eboot%.bin$") then
+      local dir = c:match("^(.*)[/\\][^/\\]+$") or "."
+      for _, nb in ipairs({ dir .. "/sce_sys/npbind.dat", dir .. "/../sce_sys/npbind.dat" }) do
+        if not npbind_id and file_exists(nb) then
+          local f = io.open(nb, "rb")
+          local data = f and f:read(1048576)
+          if f then f:close() end
+          npbind_id = data and data:match("(NPWR%d%d%d%d%d_%d%d)")
+        end
+      end
+    end
+  end
+  local npc = type(hint) == "table" and hint.npcommid
+  if not (type(npc) == "string" and npc:match("^NPWR%d+_%d+$")) then npc = npbind_id end
+  if type(npc) == "string" and npc:match("^NPWR%d+_%d+$") then
+    for _, root in ipairs(root_dirs) do
+      local d = xml_dir_of(root .. "/" .. npc)
+      if d then return d, cusa_id end
+    end
+  end
+  -- Only a shadPS4 command matches by title: a PC game named like a PS4 set must not take its trophies.
+  local shad_cmd = full:lower():find("shadps4", 1, true) ~= nil
+  local sets, roots_found = {}, 0
+  for _, root in ipairs(shad_cmd and root_dirs or {}) do
+    local ok, entries = pcall(fs.list, root)
+    entries = ok and type(entries) == "table" and entries or {}
+    if #entries > 0 then roots_found = roots_found + 1 end
+    for _, e in ipairs(entries) do
+      local name = tostring(type(e) == "table" and (e.name or e.path) or e):gsub("\\", "/"):match("([^/]+)$") or ""
+      if name:match("^NPWR%d+_%d+$") then
+        local d = xml_dir_of(root .. "/" .. name)
+        local text = d and utils.read_file(d .. "/TROP.XML") or nil
+        if type(text) == "string" then
+          sets[#sets + 1] = { id = name, title = text:match("<title%-name>%s*(.-)%s*</title%-name>") or "", dir = d, unlocked = 0 }
+        end
+      end
+    end
+  end
+  local names = {}
+  for _, n in ipairs(type(hint) == "table" and type(hint.names) == "table" and hint.names or {}) do names[#names + 1] = n end
+  for _, c in ipairs(candidates) do
+    -- The game's folder name (<games>/Bloodborne/eboot.bin) often is its title.
+    local parent = c:lower():find("eboot%.bin$") and c:match("([^/\\]+)[/\\][^/\\]+$")
+    if parent and not parent:upper():match("^CUSA%d+$") then names[#names + 1] = parent end
+  end
+  local set, title_why = require("trophy_match").best(names, sets)
+  if set then
+    if not title_noted[full] then
+      title_noted[full] = true
+      logger:info(string.format("shadPS4: trophy set %s matched by title", set.id))
+    end
+    return set.dir, cusa_id
+  end
+
+  -- 4. Check any existing folder in root_dirs
   for _, root in ipairs(root_dirs) do
     if file_exists(root .. "/TROP.XML") then
       return root, cusa_id
     end
   end
 
+  -- Nothing found for a shadPS4 command: once per command, what was looked at (counts, no path, no name).
+  if full:lower():find("shadps4", 1, true) and not none_noted[full] then
+    none_noted[full] = true
+    logger:info(string.format("shadPS4: no trophy set for a shortcut (CUSA id=%s, npbind id=%s, installs=%d, trophy roots with "
+      .. "entries=%d, installed sets=%d, title match=%s, os=%s)", cusa_id and "yes" or "no", npbind_id and "yes" or "no",
+      #installs, roots_found, #sets, tostring(title_why), platform.os_name()))
+  end
   return nil, nil
 end
 
@@ -295,7 +382,7 @@ function M.get_or_fetch(shortcut_appid)
   end
 
   -- 3. Locate Trophy Directory
-  local trop_dir, detected_id = M.find_trophy_dir(sc.exe, sc.launch_options)
+  local trop_dir, detected_id = M.find_trophy_dir(sc.exe, sc.launch_options, { names = { sc.name, sc.appname } })
   if not trop_dir then
     logger:info(string.format("shadPS4: no trophy folder found (os=%s, cusa=%s)", require("platform").os_name(), tostring(detected_id ~= nil)))
     return nil, "shadps4 trophy directory not found"

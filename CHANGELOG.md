@@ -7,6 +7,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.7.8-beta] - 2026-11-30
+
+### Fixed
+
+- **Emulator achievements are found in many more setups.** Games you already confirmed in Library Setup are checked again
+  by themselves at the next Steam start; nothing to do.
+  - **RPCS3:** a game launched from a disc image (`.iso`), even one whose file system cannot be read (the trophy id is
+    read from the image's first bytes); a game launched by its serial (`BLES01039`), found in RPCS3's `dev_hdd0/game` or
+    its `games.yml`; a `dev_hdd0` folder moved in RPCS3's `config/vfs.yml`; and, when nothing in the shortcut leads to
+    the trophies, a match by title against the sets RPCS3 installed ("LittleBigPlanet - Game of the Year Edition
+    (Europe)" is LittleBigPlanet, not LittleBigPlanet 2).
+  - **shadPS4:** current builds keep trophies in `trophy/<NPWR…>/Xml` and, for a standard install, in `%APPDATA%/shadPS4`
+    itself: both are read now (only `user/trophy/<title id>` was). The game's own `sce_sys/npbind.dat` names its trophy
+    set exactly; a title match when it is missing.
+  - **Xenia:** region tags in the shortcut's name no longer stop the match ("Halo 3 (USA)" is Halo 3), and the title
+    Xenia recorded for the game file (`recent.toml`) is used.
+  - Only RPCS3, shadPS4 and Xenia shortcuts are matched this way: a PC game named like an emulator game takes nothing,
+    and another emulator's disc image (a GameCube `.iso`) is no longer opened as a PS3 one.
+- **shadPS4 unlock dates are right.** Older shadPS4 builds write the PS4 clock (microseconds since 2008), which was read
+  as milliseconds; `unlockstate="1"` now counts as unlocked too.
+- **Library Setup no longer shows "Achievements missing" for a confirmed emulator game that has achievements.** Its list
+  only tried achievement packs and native ports, so an RPCS3, shadPS4, Vita3K or Xenia game read as missing until its
+  page was opened, and a game outside your routing rules was never checked at all. It now reads the emulator's own files
+  for a confirmed game (never the web).
+- **An update that teaches a source something new is used at once.** A game an older version found no achievements for
+  was not asked again for up to 24 hours after updating.
+- **The log says why a game has no achievements:** `[ach] ... not confirmed in Library Setup` for a game not confirmed
+  in its Games step; `RPCS3:`, `shadPS4:` or `[xenia] no ... for a shortcut (...)` with what was looked at (counts only)
+  and the title match's answer; `trophy set ... matched by title`; and "no trophy earned in RPCS3 for this game yet" when
+  the list is there without an unlock file.
+
 ## [0.7.7-beta] - 2026-11-30
 
 ### Fixed

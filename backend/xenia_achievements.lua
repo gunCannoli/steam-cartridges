@@ -270,7 +270,32 @@ local function gpd_path(account, tid)
   return nil
 end
 
-local function norm(s) return (tostring(s or ""):lower():gsub("[^%w]", "")) end
+--- Xenia's recent.toml (each game it ran: `path = '...'` then `title = '...'`): the title Xenia recorded for one of the
+--- command's files, which is the .gpd's title string (PlayniteAchievements' XeniaScanner reads it the same way).
+function M.recent_title(roots, toks)
+  local want = {}
+  for _, t in ipairs(toks) do want[slashes(t):lower()] = true end
+  for _, root in ipairs(roots) do
+    local text = utils.read_file(root .. "/recent.toml")
+    if type(text) == "string" then
+      local current
+      for line in text:gmatch("[^\r\n]+") do
+        local path = line:match("^%s*path%s*=%s*['\"](.-)['\"]%s*$")
+        if path then
+          current = slashes(path:gsub("\\\\", "\\")):lower()
+        else
+          local title = line:match("^%s*title%s*=%s*['\"](.-)['\"]%s*$")
+          if title and current and want[current] then return title end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+--- Xenia commands that found no game, already logged (once per command per session).
+local none_noted = {}
+function M.reset_notes() none_noted = {} end
 
 --- The game's title id and its .gpd files: { title_id, gpds = { path }, via = "xex"|"path"|"name" } or nil.
 function M.find_game(exe, launch_options, name)
@@ -310,22 +335,43 @@ function M.find_game(exe, launch_options, name)
       end
     end
   end
-  -- 3. the shortcut's name against the .gpd files' title strings (an .iso carries no id we read)
-  local want = norm(name)
-  if want ~= "" then
-    for _, acc in ipairs(accounts) do
-      for _, fname in ipairs(list(acc)) do
-        local tid = fname:match("^(%x%x%x%x%x%x%x%x)%.[gG][pP][dD]$")
-        if tid and tid:upper() ~= "FFFE07D1" then
-          local text = utils.read_file(acc .. "/" .. fname)
-          local parsed = text and M.parse_gpd(text)
-          if parsed and parsed.title and norm(parsed.title) == want then
-            local g = gpds_for(tid:upper())
-            if #g > 0 then return { title_id = tid:upper(), gpds = g, via = "name" } end
-          end
-        end
+  -- 3. by title (an .iso carries no id we read): the title Xenia recorded in recent.toml for the game file, the
+  -- shortcut's name and the file's own name, against the .gpd files' title strings, with the same certain-match rule as
+  -- the PlayStation emulators (trophy_match.lua: "Halo 3 (USA)" is Halo 3; before, only punctuation was ignored).
+  local roots = {}
+  for _, acc in ipairs(accounts) do
+    local root = acc:match("^(.*)/content/[^/]+/FFFE07D1/00010000/[^/]+$")
+    if root then roots[#roots + 1] = root end
+  end
+  local names = { name }
+  local recent = M.recent_title(roots, toks)
+  if recent then table.insert(names, 1, recent) end
+  for _, tok in ipairs(toks) do
+    local b = tok:match("([^/]+)%.[IiXx][SsEe][OoXx]$")
+    if b then names[#names + 1] = b end
+  end
+  local sets, seen_tid = {}, {}
+  for _, acc in ipairs(accounts) do
+    for _, fname in ipairs(list(acc)) do
+      local tid = fname:match("^(%x%x%x%x%x%x%x%x)%.[gG][pP][dD]$")
+      if tid and tid:upper() ~= "FFFE07D1" and not seen_tid[tid:upper()] then
+        seen_tid[tid:upper()] = true
+        local text = utils.read_file(acc .. "/" .. fname)
+        local parsed = text and M.parse_gpd(text)
+        if parsed and parsed.title then sets[#sets + 1] = { id = tid:upper(), title = parsed.title, unlocked = 0 } end
       end
     end
+  end
+  local set, why = require("trophy_match").best(names, sets)
+  if set then
+    local g = gpds_for(set.id)
+    if #g > 0 then return { title_id = set.id, gpds = g, via = recent and "recent" or "name" } end
+  end
+  -- Nothing: once per command, what was looked at (counts only, no path, no name).
+  if not none_noted[cmd] then
+    none_noted[cmd] = true
+    logger:info(string.format("[xenia] no game for a shortcut (accounts=%d, profiles with games=%d, recent.toml title=%s, "
+      .. "title match=%s, os=%s)", #accounts, #sets, recent and "yes" or "no", tostring(why), platform.os_name()))
   end
   return nil
 end

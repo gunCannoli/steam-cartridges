@@ -103,14 +103,16 @@ local SOURCES = {
   {
     name = "rpcs3",
     supports = function(_, entry)
-      return entry ~= nil and dep("ps3_dir", "ps3_trophies", "find_trophy_dir")(entry.exe, entry.launch_options) ~= nil
+      return entry ~= nil and dep("ps3_dir", "ps3_trophies", "find_trophy_dir")(entry.exe, entry.launch_options,
+        { names = { entry.name, entry.appname } }) ~= nil
     end,
     fetch = function(appid) return dep("ps3", "ps3_trophies", "get_or_fetch")(appid) end,
   },
   {
     name = "shadps4",
     supports = function(_, entry)
-      return entry ~= nil and dep("ps4_dir", "ps4_trophies", "find_trophy_dir")(entry.exe, entry.launch_options) ~= nil
+      return entry ~= nil and dep("ps4_dir", "ps4_trophies", "find_trophy_dir")(entry.exe, entry.launch_options,
+        { names = { entry.name, entry.appname } }) ~= nil
     end,
     fetch = function(appid) return dep("ps4", "ps4_trophies", "get_or_fetch")(appid) end,
   },
@@ -131,6 +133,8 @@ local SOURCES = {
   },
   {
     name = "retroachievements",
+    -- The only source that asks the web: never asked while Library Setup lists the games (M.ensure_local).
+    network = true,
     supports = function(_, entry)
       if M.deps.rom_path == nil and not require("retroachievements").enabled() then return false end
       return entry ~= nil and dep("rom_path", "retroachievements", "extract_rom_path")(entry.exe, entry.launch_options) ~= nil
@@ -203,7 +207,7 @@ function M._resolve(appid, ctx)
   local asked, last_err = false, nil
   for _, source in ipairs(SOURCES) do
     local okS, supported = pcall(source.supports, ctx, entry)
-    if okS and supported then
+    if okS and supported and not (ctx.local_only and source.network) then
       asked = true
       local okF, res, err = pcall(source.fetch, appid, ctx, entry)
       if okF and type(res) == "table" and res.schema then
@@ -245,9 +249,11 @@ function M.icons_due(appid)
 end
 
 local signature = nil
---- What this build can answer: the source names, every native port definition id and the achievement packs (id and
---- revision). A remembered "unsupported" found with another signature is asked again (record_rpc,
---- fresh_policy.remembered). Only the build's part is cached: packs can be added or edited without a restart.
+--- What this build can answer: the plugin version, the source names, every native port definition id and the
+--- achievement packs (id and revision). A remembered "unsupported" found with another signature is asked again
+--- (record_rpc, fresh_policy.remembered). The version is in it because an update can teach a source something without
+--- renaming it (0.7.7-beta: RPCS3 disc images; Sparks kept 0.7.6's verdict for 24 h). Only the build's part is cached:
+--- packs can be added or edited without a restart.
 function M.signature()
   if not signature then
     local names = {}
@@ -256,7 +262,8 @@ function M.signature()
     local ids = {}
     for _, def in ipairs(ok and defs or {}) do ids[#ids + 1] = tostring(def.id) end
     table.sort(ids)
-    signature = table.concat(names, ",") .. "|" .. table.concat(ids, ",")
+    local okv, version = pcall(function() return require("plugin_version").get().version end)
+    signature = "v" .. tostring(okv and version or "?") .. "|" .. table.concat(names, ",") .. "|" .. table.concat(ids, ",")
   end
   -- Turning RetroAchievements on or off changes what can be answered: a remembered "unsupported" is asked again.
   local okr, ra_on = pcall(function() return require("retroachievements").enabled() end)
@@ -269,6 +276,27 @@ end
 --- Full resolution. Returns a Part<{ schema, unlocks }>.
 function M.ensure(appid, ctx)
   return (M._resolve(appid, ctx))
+end
+
+--- The first source that reads only the user's own files (not the web) and supports this shortcut, or nil. File and
+--- string checks only. Library Setup's list asks it for a confirmed game with no stored list (library_service.row).
+function M.local_supported(appid)
+  local entry = (M.deps.entry or default_entry)(appid)
+  if entry == nil then return nil end
+  local ctx = { appid = appid }
+  for _, source in ipairs(SOURCES) do
+    if not source.network then
+      local ok, supported = pcall(source.supports, ctx, entry)
+      if ok and supported then return source.name end
+    end
+  end
+  return nil
+end
+
+--- Resolve with the local sources only (no web request): for Library Setup's list, which must stay offline. A confirmed
+--- RPCS3 game showed "Achievements missing" there because the list only tried packs and native ports (Sparks, 0.7.7-beta).
+function M.ensure_local(appid)
+  return (M._resolve(appid, { local_only = true }))
 end
 
 --- Disk only: the stored schema and unlocks as a part, or nil. Never writes or fetches.
