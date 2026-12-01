@@ -119,7 +119,8 @@ local SOURCES = {
   {
     name = "vita3k",
     supports = function(_, entry)
-      return entry ~= nil and dep("vita_dir", "vita3k_trophies", "find_trophy_dir")(entry.exe, entry.launch_options) ~= nil
+      return entry ~= nil and dep("vita_dir", "vita3k_trophies", "find_trophy_dir")(entry.exe, entry.launch_options,
+        { names = { entry.name, entry.appname } }) ~= nil
     end,
     fetch = function(appid) return dep("vita", "vita3k_trophies", "get_or_fetch")(appid) end,
   },

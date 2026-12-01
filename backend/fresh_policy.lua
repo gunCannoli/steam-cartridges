@@ -147,6 +147,12 @@ function M.touch(appid, part, now, status, sig)
   return pcall(save)
 end
 
+--- The signature an "unsupported" check of a part was recorded with, or nil.
+function M.sig_of(appid, part)
+  local entry = load().parts[key(appid)]
+  return entry and entry[part .. "_status"] == "unsupported" and entry[part .. "_sig"] or nil
+end
+
 --- The status of the last check of a part when it was "unsupported" or "error", else nil.
 function M.last_status(appid, part)
   local entry = load().parts[key(appid)]

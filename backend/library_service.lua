@@ -199,6 +199,14 @@ local function platform_name(id)
   return p and p.name or nil
 end
 
+--- A short hash of a shortcut's command (no path kept in freshness.json): a changed command asks the emulator again.
+local function command_hash(e)
+  local s = tostring(e.exe or "") .. "\0" .. tostring(e.launch_options or "")
+  local h = 5381
+  for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+  return string.format("%08x", h)
+end
+
 local function row(e, collections)
   local appid = tonumber(e.appid)
   local choice = choices.get(appid)
@@ -231,7 +239,20 @@ local function row(e, collections)
           -- A confirmed game an emulator's own files answer (RPCS3, shadPS4, Vita3K, Xenia): asked here too, local
           -- sources only (the list stays offline). Before, it showed "Achievements missing" until its page was opened,
           -- and never for a game the routing rules leave out of the sync (Sparks, 0.7.7-beta).
-          ach.ensure_local(appid)
+          -- Until linked, not forever (the user, 2026-11-30): a list found is stored and the next scan reads it; a game
+          -- the files did not answer is not asked again at every start, only when something can change the answer: a
+          -- plugin update (the version is in the signature), a changed shortcut command, or the user confirming it again
+          -- (forget_parts). Opening the game's page still asks (its own 24 h memo, record_rpc).
+          local fresh = require("fresh_policy")
+          local sig = ach.signature() .. "|cmd:" .. command_hash(e)
+          if fresh.sig_of(appid, "achievements_setup") ~= sig then
+            local part = ach.ensure_local(appid)
+            if part and part.status == "ok" then
+              fresh.forget_part(appid, "achievements_setup")
+            else
+              fresh.touch(appid, "achievements_setup", os.time() * 1000, "unsupported", sig)
+            end
+          end
         end
         st = require("achievements_store").get_state(appid)
         if choice and not choice.achievements and st and st.source then
@@ -726,7 +747,7 @@ end
 
 local function forget_parts(appid, no_save)
   local fresh = require("fresh_policy")
-  for _, part in ipairs({ "artwork", "media" }) do
+  for _, part in ipairs({ "artwork", "media", "achievements_setup" }) do
     pcall(fresh.forget_part, appid, part, no_save)
   end
 end

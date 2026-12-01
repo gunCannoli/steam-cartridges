@@ -375,6 +375,18 @@ function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
     end
   end
 
+  -- 2b. Vita3K's own progress file (its layout, not Sony's, so not in trophy_files, which Reset Achievements also reads).
+  if st.schema and st.schema.vita_npcommid and sc_match then
+    local vita = require("vita3k_trophies")
+    local found = vita.find_trophy_dir(sc_match.exe, sc_match.launch_options,
+      { npcommid = st.schema.vita_npcommid, names = { sc_match.name } })
+    local data = found and file_exists(found.data_path) and read_file(found.data_path) or nil
+    local parsed = data and vita.parse_tropusr(data) or nil
+    for id, info in pairs(type(parsed) == "table" and parsed or {}) do
+      candidate_unlocks[id] = info
+    end
+  end
+
   -- 3. Console-emulator logs, read from where the last check stopped
   for _, logpath in ipairs(M.log_paths(game_title, sc_match, exe_dir)) do
     local detected = M.scan_log_for_unlocks(logpath)

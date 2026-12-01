@@ -11,6 +11,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ### Fixed
 
+- **Vita3K achievements are found in more setups.** A game launched from its `.vpk` (the title id is read from the
+  package's `param.sfo`, without unpacking it), a game with no title id in its shortcut (matched by title against the
+  trophy sets Vita3K installed), and the user Vita3K itself uses when there are several (`config.yml`'s `user-id`, else
+  the first by name: another user's progress could be read). Vita3K unlocks now reach Steam while you play, as RPCS3 and
+  shadPS4 ones do, instead of the next time the game's page is opened. A `[vita3k] no trophy set for a shortcut` line says
+  what was looked at when nothing is found.
+- **The start-up check of confirmed emulator games stops once it has its answer.** A game the emulator's files have no
+  achievements for was looked up again at every Steam start; it is now asked again only after a plugin update, a change
+  to the shortcut's command, or when you confirm it again in Library Setup. A game whose achievements are found is linked
+  and never looked up there again. Opening the game's page still checks it.
 - **Emulator achievements are found in many more setups.** Games you already confirmed in Library Setup are checked again
   by themselves at the next Steam start; nothing to do.
   - **RPCS3:** a game launched from a disc image (`.iso`), even one whose file system cannot be read (the trophy id is
