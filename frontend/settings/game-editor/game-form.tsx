@@ -257,7 +257,7 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
  * surfaces/properties by index.tsx as an opaque component (the surface never imports settings/).
  */
 export function CartridgeBody({ appid }: { appid: number }) {
-    const library = useLibraryIssues();
+    const library = useLibraryIssues(appid);
     return (
         <div style={{ padding: `0 ${BLOCK_GAP}px ${BLOCK_GAP}px 0`, minWidth: 0 }}>
             <GameForm key={appid} appid={appid} library={library} single />

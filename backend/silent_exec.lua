@@ -71,9 +71,10 @@ local CREATE_NO_WINDOW = 0x08000000
 
 --- Runs a command completely silently (no console window) and captures output into a temp file
 ---@param cmd string Command string (e.g. node "path/to/script.js" "arg")
+---@param wait_ms? number How long to wait for it (default 5000)
 ---@return string|nil output Output text from stdout/stderr, or nil on failure
 ---@return string|nil error Error message if failed
-function M.run(cmd)
+function M.run(cmd, wait_ms)
   if not kernel32 then
     local pipe = io.popen(cmd)
     if not pipe then return nil, "failed to spawn" end
@@ -119,8 +120,8 @@ function M.run(cmd)
     return out
   end
 
-  -- Wait up to 5 seconds
-  kernel32.WaitForSingleObject(pi.hProcess, 5000)
+  -- Wait up to 5 seconds (or `wait_ms`)
+  kernel32.WaitForSingleObject(pi.hProcess, tonumber(wait_ms) or 5000)
   kernel32.CloseHandle(pi.hProcess)
   kernel32.CloseHandle(pi.hThread)
 

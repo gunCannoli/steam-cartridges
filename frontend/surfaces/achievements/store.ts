@@ -466,6 +466,8 @@ export function setShortcutAchievements(
 
 }
 
+/** Per shortcut and achievement: the last grey picture a locked achievement showed (see updateShortcutState). */
+const lockedShown = new Map<number, Map<string, string>>();
 /** The last state given per shortcut: the list is built again when a grey picture becomes ready. */
 const lastState = new Map<number, { nativeAppId: number; schema: AchievementSchemaRecord | undefined; unlocks: Record<string, AchievementUnlockRecord> }>();
 /** Which shortcuts wait for which grey picture: a ready picture rebuilds only those (0.7.6; it used to rebuild every game). */
@@ -536,17 +538,30 @@ export function updateShortcutState(
     unlocksMap.set(rawId, unlocks);
 
     const iconOwner = Number(schema?.native_appid) > 0 ? Number(schema?.native_appid) : nativeAppId;
-    const built = buildSteamAchievements(schema, unlocks, (icon, needsGrey) => {
+    const shown = lockedShown.get(rawId) ?? new Map<string, string>();
+    lockedShown.set(rawId, shown);
+    const built = buildSteamAchievements(schema, unlocks, (icon, needsGrey, id) => {
         const url = steamIconUrl(icon, iconOwner);
         // A locked achievement with no grey picture of its own: Steam draws it grey, so a colour one is greyed here.
-        if (!(needsGrey && url)) return achievementIcon(url, rawId);
+        if (!(needsGrey && url)) {
+            const own = achievementIcon(url, rawId);
+            if (id) shown.set(id, own); // a locked picture that is grey in itself (its source's own)
+            return own;
+        }
         const grey = greyIconOf(url);
         if (!grey) {
             let ids = waitingOn.get(url);
             if (!ids) waitingOn.set(url, (ids = new Set()));
             ids.add(rawId);
+            // Until the grey one is made, keep the grey picture this achievement showed last (RetroAchievements' own lock
+            // picture before its badge became a file): showing the colour one for a second was a grey, colour, grey flicker.
+            const before = id ? shown.get(id) : undefined;
+            if (before) return before;
+            return achievementIcon(url, rawId);
         }
-        return achievementIcon(grey ?? url, rawId);
+        const made = achievementIcon(grey, rawId);
+        if (id) shown.set(id, made);
+        return made;
     });
     lastState.set(rawId, { nativeAppId, schema, unlocks });
     if (built) {

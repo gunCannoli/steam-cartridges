@@ -235,21 +235,30 @@ end)
 --- `max_bytes` everything is answered at once.
 RPC.GetAllRecords = method("GetAllRecords", function(data)
   local records = {}
+  -- `only` (an appid, signed or not): just that game's record. A single game's page asked for the whole library (5 MB, read
+  -- and encoded again for every page) to show one game, 2026-12-05.
+  local only = data and tonumber(data.only) or nil
+  if only and only < 0 then only = only + 4294967296 end
+  local only_key = only and string.format("%d", only) or nil
   local all_meta = metadata_db.get_all()
   for key, rec in pairs(all_meta) do
+    if only_key and key ~= only_key then goto skip_meta end
     records[key] = records[key] or {}
     records[key].metadata = { status = "ok", data = rec, source = rec.custom_override and "custom" or "local_db" }
+    ::skip_meta::
   end
   for key, mapping in pairs(steam_store_store.get_state().mappings) do
+    if only_key and key ~= only_key then goto skip_map end
     records[key] = records[key] or {}
     records[key].identity = {
       status = "ok",
       data = { native = { appid = mapping.steam_appid, source = mapping.source } },
       source = "steam-store",
     }
+    ::skip_map::
   end
   for _, key in ipairs(provided_store.keys()) do
-    local p = provided_part(tonumber(key))
+    local p = (not only_key or tostring(key) == only_key) and provided_part(tonumber(key)) or { status = "skipped" }
     if p.status == "ok" then
       records[key] = records[key] or {}
       records[key].provided = p
@@ -263,7 +272,7 @@ RPC.GetAllRecords = method("GetAllRecords", function(data)
   -- every stored part into Steam's progress cache at start-up).
   for _, appid in ipairs(ach().stored_appids()) do
     local key = tostring(appid)
-    if not records[key] then
+    if not records[key] and (not only_key or key == only_key) then
       local achievements = ach().local_part(appid)
       if achievements then records[key] = { achievements = achievements } end
     end

@@ -53,65 +53,18 @@ local function is_windows()
   return ok and w == true
 end
 
-local k32 = nil
-local function get_k32()
-  if k32 ~= nil then return k32 end
-  local ffi_ok, ffi = pcall(require, "ffi")
-  if not ffi_ok or not ffi then k32 = false return false end
-  if not _G.__WIN_PROC_LOADED then -- os-ok: begin
-    ffi.cdef[[
-      typedef struct { unsigned long nLength; void *lpSecurityDescriptor; int bInheritHandle; } WIN_SA;
-      typedef struct {
-        unsigned long cb; char *lpReserved; char *lpDesktop; char *lpTitle;
-        unsigned long dwX; unsigned long dwY; unsigned long dwXSize; unsigned long dwYSize;
-        unsigned long dwXCountChars; unsigned long dwYCountChars; unsigned long dwFillAttribute;
-        unsigned long dwFlags; unsigned short wShowWindow; unsigned short cbReserved2;
-        unsigned char *lpReserved2; void *hStdInput; void *hStdOutput; void *hStdError;
-      } WIN_SI;
-      typedef struct { void *hProcess; void *hThread; unsigned long dwProcessId; unsigned long dwThreadId; } WIN_PI;
-      void* CreateFileA(const char*, unsigned long, unsigned long, WIN_SA*, unsigned long, unsigned long, void*);
-      int CreateProcessA(const char*, char*, WIN_SA*, WIN_SA*, int, unsigned long, void*, const char*, WIN_SI*, WIN_PI*);
-      unsigned long WaitForSingleObject(void*, unsigned long);
-      int CloseHandle(void*);
-    ]]
-    _G.__WIN_PROC_LOADED = true
-  end -- os-ok: end
-  local ok, lib = pcall(ffi.load, "kernel32")
-  k32 = (ok and lib) or false
-  return k32
-end
-
-local function run_curl_hidden_windows(cmd_str, out_path)
-  local lib = get_k32()
-  if not lib then return false end
-  local ffi = require("ffi")
-
-  local sa = ffi.new("WIN_SA")
-  sa.nLength = ffi.sizeof("WIN_SA")
-  sa.bInheritHandle = 1
-
-  local hOut = lib.CreateFileA(out_path, 0x40000000, 1, sa, 2, 0x80, nil)
-  if hOut == nil or hOut == ffi.cast("void*", -1) then return false end
-
-  local si = ffi.new("WIN_SI")
-  si.cb = ffi.sizeof("WIN_SI")
-  si.dwFlags = 0x00000101
-  si.wShowWindow = 0
-  si.hStdOutput = hOut
-  si.hStdError = hOut
-
-  local pi = ffi.new("WIN_PI")
-  local cmd_buf = ffi.new("char[?]", #cmd_str + 1)
-  ffi.copy(cmd_buf, cmd_str)
-
-  local ok = lib.CreateProcessA(nil, cmd_buf, nil, nil, 1, 0x08000000, nil, nil, si, pi)
-  if ok ~= 0 then
-    lib.WaitForSingleObject(pi.hProcess, 30000)
-    lib.CloseHandle(pi.hProcess)
-    lib.CloseHandle(pi.hThread)
-  end
-  lib.CloseHandle(hOut)
-  return ok ~= 0
+--- Runs `cmd` (a curl command line, no leading quote) with no console window through silent_exec, waits for it (up to
+--- `wait_ms`), and writes what it printed to `out_path`. Not its own kernel32 declarations: silent_exec already declares
+--- CreateProcessA in this host, and a second, different declaration made every call here throw ("bad argument #9 to
+--- 'CreateProcessA'", seen live 2026-12-05, so every parallel run had silently fallen back to one request at a time).
+local function run_curl_hidden_windows(cmd, out_path, wait_ms)
+  local ok, text = pcall(function() return require("silent_exec").run(cmd, wait_ms) end)
+  if not ok or type(text) ~= "string" then return false end
+  local f = io.open(out_path, "wb")
+  if not f then return false end
+  f:write(text)
+  f:close()
+  return true
 end
 
 --- Execute a list of HTTP requests in parallel using `curl -Z`.
@@ -232,12 +185,16 @@ function M.execute(requests, opts)
     cfg_quote(cfg_path)
   )
 
+  -- cmd.exe (silent_exec) strips a leading quote: the hidden route calls curl by name (System32 is on PATH).
+  local cmd_hidden = cmd
+  if curl_bin ~= "curl" then cmd_hidden = "curl" .. cmd:sub(#curl_bin + 1) end
+
   local stdout_path = safe_tmp("stdout")
   temp_files[#temp_files + 1] = stdout_path
 
   local ran_hidden = false
   if is_windows() and not M.deps.popen then
-    ran_hidden = run_curl_hidden_windows(cmd, stdout_path)
+    ran_hidden = run_curl_hidden_windows(cmd_hidden, stdout_path, (timeout + 5) * 1000)
     if not ran_hidden then
       M.deps.have_curl = false
       local out = M.execute(requests, opts)

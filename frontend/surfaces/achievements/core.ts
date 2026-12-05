@@ -9,7 +9,8 @@ import type { SteamAchievementItem, SteamAppAchievements, AchievementProgress } 
 export function buildSteamAchievements(
     schema: AchievementSchemaRecord | undefined,
     unlocks: Record<string, AchievementUnlockRecord> = {},
-    iconOf: (icon: string | undefined, needsGrey?: boolean) => string = (icon) => icon ?? "",
+    /** `id` is given for a locked achievement only. */
+    iconOf: (icon: string | undefined, needsGrey?: boolean, id?: string) => string = (icon) => icon ?? "",
 ): SteamAppAchievements | null {
     // asList: an empty list crosses the backend as `{}` (K1), which is not iterable.
     const items = schema ? asList<AchievementSchemaItem>(schema.achievements) : [];
@@ -33,7 +34,7 @@ export function buildSteamAchievements(
             strDescription: item.description,
             // Steam draws a locked achievement from its grey picture and an unlocked one from the colour one
             // A source that gives one picture (an emulator's, ADR-0125), or the same one twice, gets its grey one made.
-            strImage: iconOf(isUnlocked ? item.icon : item.icon_locked || item.icon, !isUnlocked && (!item.icon_locked || item.icon_locked === item.icon)),
+            strImage: iconOf(isUnlocked ? item.icon : item.icon_locked || item.icon, !isUnlocked && (!item.icon_locked || item.icon_locked === item.icon), isUnlocked ? undefined : item.id),
             bAchieved: isUnlocked,
             rtUnlocked: unlock?.unlocked_time ?? 0,
             bHidden: item.hidden === true,

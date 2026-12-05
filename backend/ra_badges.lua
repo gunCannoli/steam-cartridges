@@ -7,7 +7,7 @@
 --- restart or a rebuilt schema never fetches it again. When that folder cannot be written it falls back to a `data:` URL
 --- kept under <data dir>/ra_badges/<name>.txt (the old cache: such a file is turned into a PNG file when next read).
 ---
---- Fetching is sequential (one request at a time, through net.get_binary and its circuit breaker), at most PER_CALL
+--- Fetching is parallel when curl is there (fetch_together), else sequential (one request at a time, through net.get_binary and its circuit breaker), at most PER_CALL
 --- badges and BUDGET_S seconds per call; the rest wait for the next page view. A badge that fails is left alone for
 --- RETRY_S; two failures in a row stop the call and pause every badge for RETRY_S. Called from the schema build only
 --- (src_native_ports.fetch), never from the 2 s poll. Nothing here logs or stores the key.
@@ -21,6 +21,7 @@ M.PER_CALL = 12
 --- The RetroAchievements source's own set (localize): 64 px badges, a few KB each, still one at a time within BUDGET_S.
 M.SOURCE_PER_CALL = 48
 M.BUDGET_S = 10
+M.PARALLEL = 8          -- badges in flight at once when curl is there (fetch_together)
 M.RETRY_S = 10 * 60
 M.STOP_AFTER_FAILURES = 2
 
@@ -99,18 +100,79 @@ function M.available(name)
   return now() >= paused_until and now() >= (failed[name] or 0)
 end
 
+--- A downloaded badge (the PNG bytes) as its icon address: a file under steamui, or a data URL when that cannot be written.
+local function store(name, body)
+  if not M.deps.icon_url then
+    local okf, file = pcall(function() return require("icon_files").put_png(file_rel(name), body) end)
+    if okf and type(file) == "string" then return file end
+  end
+  local icon_url = M.deps.icon_url or function(png, size) return require("trophy_pack_icons").icon_url(png, size) end
+  local oku, url = pcall(icon_url, body, 64)
+  if oku and type(url) == "string" then return url end
+  return nil
+end
+
 local function download(name)
   local get = M.deps.get or function(url, opts) return require("net").get_binary(url, opts) end
   local ok, res = pcall(get, M.URL:format(name), { source = "ra-badges", max_bytes = M.MAX_BYTES })
   if not ok or type(res) ~= "table" or tonumber(res.status) ~= 200 or type(res.body) ~= "string" then return nil end
-  if not M.deps.icon_url then
-    local okf, file = pcall(function() return require("icon_files").put_png(file_rel(name), res.body) end)
-    if okf and type(file) == "string" then return file end
+  return store(name, res.body)
+end
+
+--- The badges `names` that can be fetched now (not cached, not waiting out a failure), at most `limit`.
+local function wanted(names, limit)
+  local list, seen = {}, {}
+  for _, name in ipairs(names) do
+    if #list >= limit then break end
+    if M.valid(name) and not seen[name] and not read_cache(name)
+      and now() >= paused_until and now() >= (failed[name] or 0) then
+      seen[name] = true
+      list[#list + 1] = name
+    end
   end
-  local icon_url = M.deps.icon_url or function(png, size) return require("trophy_pack_icons").icon_url(png, size) end
-  local oku, url = pcall(icon_url, res.body, 64)
-  if oku and type(url) == "string" then return url end
-  return nil
+  return list
+end
+
+--- A page view must not wait for dozens of badges one after the other (a 76-badge set held the host for 10 s, and with it
+--- every other call: the Cartridge page opened late, 2026-12-05). With curl present the first `limit` missing badges go
+--- out together (`curl -Z`, parallel_http); each lands in the cache, so the loop in `fetch` then finds it there. Not
+--- used when `deps.get` is injected, when the user's consent gate is closed or the source is paused, or without curl:
+--- the one-at-a-time path below stays the fallback. Failures are marked exactly as there. Returns how many badges came.
+local function say(msg)
+  local ok, logger = pcall(require, "logger")
+  if ok and logger and logger.info then pcall(logger.info, logger, msg) end
+end
+
+local function fetch_together(names, limit)
+  if M.deps.get then return 0 end
+  local list = wanted(names, limit)
+  if #list < 2 then return 0 end
+  local okp, phttp = pcall(require, "parallel_http")
+  if not okp or not phttp.is_available() then say("[icons] ra badges one at a time: no curl"); return 0 end
+  local okn, net = pcall(require, "net")
+  if not okn or not net.allowed() or net.is_paused("ra-badges") then say("[icons] ra badges one at a time: the source is closed or paused"); return 0 end
+  local reqs = {}
+  for _, name in ipairs(list) do reqs[#reqs + 1] = { id = name, url = M.URL:format(name) } end
+  local t0 = now()
+  local okx, res = pcall(phttp.execute, reqs, { concurrency = M.PARALLEL, timeout = M.BUDGET_S })
+  if not okx or type(res) ~= "table" then say("[icons] ra badges one at a time: the parallel fetch failed (" .. (okx and type(res) or (tostring(res):gsub("%S*[/\\]%S*", "<path>"):sub(1, 90))) .. ")"); return 0 end
+  local got = 0
+  for _, name in ipairs(list) do
+    local r = res[name]
+    local status = r and tonumber(r.status) or 0
+    pcall(net.record_external, "ra-badges", status)
+    local body = r and r.body
+    local url = status == 200 and type(body) == "string" and #body <= M.MAX_BYTES and store(name, body) or nil
+    if url then
+      got = got + 1
+      write_cache(name, url)
+    else
+      failed[name] = now() + M.RETRY_S
+    end
+  end
+  if got == 0 then paused_until = now() + M.RETRY_S end
+  say(string.format("[icons] ra badges together asked=%d came=%d s=%d", #list, got, now() - t0))
+  return got
 end
 
 --- The icon addresses of `names` ({ [name] = file address, or data URL when files cannot be written}): cached ones always, new ones fetched within the limits above.
@@ -120,6 +182,7 @@ function M.fetch(names, opts)
   if not (opts and opts.ungated) and not M.enabled() then return out end
   local started, tried, strikes = now(), 0, 0
   local per_call = (opts and tonumber(opts.per_call)) or M.PER_CALL
+  fetch_together(names, per_call)
   for _, name in ipairs(names) do
     if M.valid(name) and out[name] == nil then
       local url = read_cache(name)

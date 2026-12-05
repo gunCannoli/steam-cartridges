@@ -446,12 +446,13 @@ export const backend = {
     setAchievementRarity(appid: number, rarity: Record<string, number>, provider: string, opts?: CallOptions) {
         return call<{ ok?: boolean; written?: number; part?: Part<AchievementSet>; error?: string }>("SetAchievementRarity", { appid, rarity, provider }, opts);
     },
-    /** Disk only: every DB record and every saved mapping (M5a). Read in pages: Read in pages: Millennium refuses an answer over 8 MB and the stored achievements carry their icons. */
-    async getAllRecords(opts?: CallOptions): Promise<{ records: Record<string, RecordResponse["parts"]> }> {
+    /** Disk only: every DB record and every saved mapping (M5a); `only` (an appid) answers that one game, which a single game's page uses instead of reading the whole library. Read in pages: Read in pages: Millennium refuses an answer over 8 MB and the stored achievements carry their icons. */
+    async getAllRecords(opts?: CallOptions & { only?: number }): Promise<{ records: Record<string, RecordResponse["parts"]> }> {
+        const { only, ...callOpts } = opts ?? {};
         const records: Record<string, RecordResponse["parts"]> = {};
         let after: string | undefined;
         for (let page = 0; page < 200; page++) {
-            const res: { records?: Record<string, RecordResponse["parts"]>; next?: string; error?: string } = await call("GetAllRecords", { max_bytes: ALL_RECORDS_PAGE_BYTES, after }, opts);
+            const res: { records?: Record<string, RecordResponse["parts"]>; next?: string; error?: string } = await call("GetAllRecords", { max_bytes: ALL_RECORDS_PAGE_BYTES, after, ...(only ? { only } : {}) }, callOpts);
             if (res.error) throw new Error(res.error);
             Object.assign(records, res.records ?? {});
             if (!res.next) break;

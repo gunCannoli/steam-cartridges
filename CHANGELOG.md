@@ -101,6 +101,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ### Fixed
 
+- **Opening a RetroAchievements game's Properties › Cartridge page (or its page) no longer waits for its icons.** The set's
+  badges were downloaded one after the other inside the page view (76 badges: 10 seconds in which nothing else in the plugin
+  answered, so Game data loaded late). They now come together, 48 in about a second, and the log says so
+  (`[icons] ra badges together asked= came=`). The same repair makes Library Setup's parallel lookups really run in parallel
+  on Windows: they had been falling back to one request at a time because of a clash in how the plugin started curl.
+- **A locked achievement's icon no longer flickers (grey, colour, grey) when a game's page opens.** While the grey copy of a
+  picture is being made, the achievement keeps the grey picture it showed before instead of the colour one for a second.
+- **A game's Properties › Cartridge page reads only that game.** It used to read the whole library's records (5 MB, over half a
+  second in which the plugin answered nothing else) to show one game; it now asks for that game's record (21 KB, a few
+  milliseconds).
 - **A store game's Community Content is no longer blank.** A store game matched to a Steam game (Fortress Merge) shows that
   Steam game's own Community Content first. When Steam has none, or its cards never lay out (seen live: 8 cards, no rows), the
   store's own screenshots (Xbox) and IGDB's take over, and the log says so (`Community: Steam's own content ... did not lay out`).

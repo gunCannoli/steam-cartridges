@@ -5,7 +5,7 @@ import { onSettingChange, setting, useSetting } from "../settings";
 import { onLibraryChanged } from "../library-events";
 import { backend } from "../../ports/backend";
 import type { GameMetadata } from "../../kernel/record";
-import { lookupStored } from "../../kernel/appid";
+import { lookupStored, toUnsigned } from "../../kernel/appid";
 import { controllerFromPlatforms } from "../../domain/controller-platforms";
 import { gameIssues, fetched, inGroup, type IssueKey, type LibraryGroup } from "../../domain/game-issues";
 import { usePanelContext } from "../context";
@@ -46,14 +46,16 @@ export interface LibraryIssues {
     refresh(): Promise<void>;
 }
 
-export function useLibraryIssues(): LibraryIssues {
+/** `only`: one game's page (Properties > Cartridge) reads that game's record and no other: the whole-library read was 5 MB and
+ *  about a second of the plugin's host, for one game (2026-12-05). The cache of the full read is left alone. */
+export function useLibraryIssues(only?: number): LibraryIssues {
     const ctx = usePanelContext();
     const [overrides] = useSetting("controllerOverrides");
     const [ignoredMap] = useSetting("ignoredIssues");
     // Re-render when the rules change (ctx.routing.serviceAllowed reads them).
     useSetting("routingRules");
-    const [data, setData] = useState<Loaded>(() => cached ?? EMPTY);
-    const [loading, setLoading] = useState(cached === null);
+    const [data, setData] = useState<Loaded>(() => (only === undefined ? cached : null) ?? EMPTY);
+    const [loading, setLoading] = useState(only !== undefined || cached === null);
     const sync = useSyncProgress();
     const wasSyncing = useRef(sync.isSyncing);
 
@@ -62,6 +64,7 @@ export function useLibraryIssues(): LibraryIssues {
         try {
             await ctx.controller.load();
             for (const sc of ctx.routing.listShortcuts()) {
+                if (only !== undefined && toUnsigned(sc.appid) !== toUnsigned(only)) continue;
                 const v = ctx.controller.inferredFor(sc.appid);
                 if (typeof v === "boolean") next.inferred[String(sc.appid)] = v;
             }
@@ -69,7 +72,7 @@ export function useLibraryIssues(): LibraryIssues {
             // the default setting applies
         }
         try {
-            const res = await backend.getAllRecords();
+            const res = await backend.getAllRecords(only !== undefined ? { only } : undefined);
             for (const [key, parts] of Object.entries(res?.records ?? {})) {
                 const meta = parts?.metadata?.data as GameMetadata | undefined;
                 if (meta) next.metadata[key] = meta;
@@ -87,10 +90,10 @@ export function useLibraryIssues(): LibraryIssues {
         } catch {
             // keep what is shown
         }
-        cached = next;
+        if (only === undefined) cached = next;
         setData(next);
         setLoading(false);
-    }, [ctx]);
+    }, [ctx, only]);
 
     useEffect(() => {
         void refresh();
@@ -117,6 +120,7 @@ export function useLibraryIssues(): LibraryIssues {
     // Shortcuts added or removed while a window shows the list (Steam's list, read every 5 s; cheap: ids only).
     const [, setShortcutsSeen] = useState("");
     useEffect(() => {
+        if (only !== undefined) return;
         const signature = () => ctx.routing.listShortcuts().map((s) => s.appid).join(",");
         let last = signature();
         const timer = setInterval(() => {
@@ -127,9 +131,9 @@ export function useLibraryIssues(): LibraryIssues {
             }
         }, 5000);
         return () => clearInterval(timer);
-    }, [ctx]);
+    }, [ctx, only]);
 
-    const games = ctx.routing.listShortcuts();
+    const games = only === undefined ? ctx.routing.listShortcuts() : ctx.routing.listShortcuts().filter((g) => toUnsigned(g.appid) === toUnsigned(only));
 
     function inputsOf(appid: number) {
         const meta = lookupStored(data.metadata, appid);
