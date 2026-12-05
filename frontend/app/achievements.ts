@@ -8,14 +8,14 @@ import type { EventBus, UnlockedAchievement } from "../kernel/events";
 import type { AchievementSet, AchievementUnlockRecord, Part, RecordStore, Route } from "../kernel/record";
 import type { AchievementResetSource, backend as Backend, Lane, ResetSourceResult } from "../ports/backend";
 import { asList } from "../kernel/lists.ts";
-import type { AppContext, AchievementSourceProvider, AchievementUnlockItem, ProvidedAchievementSet, ReportOptions, ReportUnlocksOptions } from "../kernel/extensions.ts";
+import type { AppContext, AchievementSourceProvider, AchievementUnlockItem, ProvidedAchievementSet, RaritySet, ReportOptions, ReportUnlocksOptions } from "../kernel/extensions.ts";
 import { canonicalAchievementId } from "../domain/achievement-ids.ts";
 
 /** In-game unlock polling: the pause after one check settles before the next (today's value). */
 const POLL_MS = 2000;
 
 export interface AchievementsDeps {
-    backend: Pick<typeof Backend, "ensureFresh" | "checkUnlocks" | "unlockAchievement" | "resetAchievements" | "resetAchievementSources" | "steamStoreGetMapping" | "getAllRecords" | "provideAchievements">;
+    backend: Pick<typeof Backend, "ensureFresh" | "checkUnlocks" | "unlockAchievement" | "resetAchievements" | "resetAchievementSources" | "steamStoreGetMapping" | "getAllRecords" | "provideAchievements" | "listRaritySets" | "setAchievementRarity">;
     records: RecordStore;
     bus: EventBus;
     /** Creates the base record if the appid has none yet (app/records.ts ensureBase). */
@@ -65,6 +65,10 @@ export interface AchievementsService {
      * announced as `achievements.synced` (no toast: the extension's own overlay showed them in game).
      */
     ingestProvidedSet(appid: number, set: ProvidedAchievementSet, opts: ReportOptions): Promise<{ ok: boolean; new: string[] }>;
+    /** ADR-0123: emulator trophy lists with no real rarity yet (disk only). */
+    raritySets(): Promise<RaritySet[]>;
+    /** ADR-0123: an extension's rarity for one of them, written to disk and into the record. */
+    ingestRarity(appid: number, rarity: Record<string, number>, opts: ReportOptions): Promise<{ ok: boolean; written: number }>;
     /** What an extension is told about a shortcut: exe, launch options, mapped app, schema ids. */
     context(appid: ShortcutId): Promise<AppContext>;
     /**
@@ -356,6 +360,38 @@ export function createAchievements(deps: AchievementsDeps): AchievementsService 
                 deps.bus.emit("achievements.synced", { appid: id, items });
             }
             return { ok: true, new: fresh, kept: Array.isArray(res.kept) ? res.kept.map(String) : [] };
+        },
+        async raritySets() {
+            const res = await deps.backend.listRaritySets({ lane: "background" });
+            const PLATFORMS = new Set(["ps3", "ps4", "vita", "x360"]);
+            const out: RaritySet[] = [];
+            for (const raw of asList<any>(res?.sets)) {
+                const appid = toShortcutId(Number(raw?.appid));
+                if (appid === undefined || !PLATFORMS.has(String(raw?.platform))) continue;
+                const achievements = asList<any>(raw?.achievements)
+                    .map((a) => ({ id: String(a?.id ?? ""), name: String(a?.name ?? "") }))
+                    .filter((a) => a.id !== "");
+                if (achievements.length === 0) continue;
+                out.push({ appid, title: String(raw?.title ?? ""), ...(typeof raw?.set_title === "string" && raw.set_title ? { setTitle: raw.set_title } : {}), platform: raw.platform, achievements });
+            }
+            return out;
+        },
+        async ingestRarity(appid, rarity, opts) {
+            const id = toShortcutId(Number(appid));
+            if (id === undefined || !rarity || typeof rarity !== "object") return { ok: false, written: 0 };
+            const clean: Record<string, number> = {};
+            for (const [k, v] of Object.entries(rarity)) {
+                const n = Number(v);
+                if (Number.isFinite(n) && n >= 0 && n <= 100) clean[String(k)] = n;
+            }
+            if (Object.keys(clean).length === 0) return { ok: false, written: 0 };
+            const res = await deps.backend.setAchievementRarity(id, clean, opts?.providerId ?? "provider", { lane: "background" });
+            if (!res || res.error || !res.ok) return { ok: false, written: 0 };
+            if (res.part) {
+                deps.ensureBase(id);
+                deps.records.update(id, { achievements: res.part });
+            }
+            return { ok: true, written: Number(res.written) || 0 };
         },
         ingestExternal(appid, unlocks, opts) {
             const id = toShortcutId(Number(appid));

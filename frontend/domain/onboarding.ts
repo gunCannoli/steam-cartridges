@@ -9,7 +9,7 @@ export const STEP_SOURCES = 0;
 export const STEP_RULES = 2;
 export const STEP_GAMES = 3;
 
-/** The services the Metadata step lists as on (what the panel shows as a row): the Steam mirror needs no key, the others need theirs. */
+/** The services the Game sources step lists as on (stores do not count: they give no Game Info) (what the panel shows as a row): the Steam mirror needs no key, the others need theirs. */
 export interface SourceSwitches {
     steamStoreEnabled?: boolean;
     screenscraperEnabled?: boolean;

@@ -15,7 +15,7 @@ import { buildPlan, recordedSlots, type RawArtwork } from "../domain/art-plan.ts
 import { createSessionMemo } from "./session-memo.ts";
 
 export interface ArtworkDeps {
-    backend: Pick<typeof Backend, "ensureFresh" | "steamStoreSaveIcon" | "steamStoreRecordArtwork" | "steamStoreRecordIcon">;
+    backend: Pick<typeof Backend, "ensureFresh" | "logEvent" | "steamStoreSgdbIcon" | "steamStoreSaveIcon" | "steamStoreRecordArtwork" | "steamStoreRecordIcon">;
     records: RecordStore;
     bus: Pick<EventBus, "on">;
     /** Where the fetched slot bytes wait for the artwork surface (kernel/image-bin). */
@@ -75,21 +75,42 @@ export function createArtwork(deps: ArtworkDeps): ArtworkResolver {
      *  `fallback` is fetched when the 184 px `url` is not served (a 404 on Steam's CDN for some apps). */
     async function storeIcon(appid: ShortcutId, first: string, plan: ArtworkPlan, fallback?: string): Promise<ArtworkPlan["icon"]> {
         let url = first;
-        let image = (await deps.fetchImage(url).catch(() => null)) ?? (await deps.fetchProvided?.(appid, { slot: "icon" }).catch(() => null)) ?? null;
+        let from = "steam";
+        let image = url ? await deps.fetchImage(url).catch(() => null) : null;
+        if (!image) {
+            // the store's own icon an extension pushed (Xbox: 256 px), better than Steam's 32 px small one and than the exe's
+            image = (await deps.fetchProvided?.(appid, { slot: "icon" }).catch(() => null)) ?? null;
+            if (image) from = "store";
+        }
         if (!image && fallback) {
             url = fallback;
             image = await deps.fetchImage(url).catch(() => null);
+            from = "steam-small";
+        }
+        let source: "steam-cdn" | "steamgriddb" = plan.source === "steamgriddb" ? "steamgriddb" : "steam-cdn";
+        if (!image && deps.backend.steamStoreSgdbIcon) {
+            const sg = await deps.backend.steamStoreSgdbIcon(appid, deps.titleOf(appid) ?? "").catch(() => undefined);
+            if (sg?.url) {
+                url = sg.url;
+                image = await deps.fetchImage(url).catch(() => null);
+                if (image) {
+                    from = "steamgriddb";
+                    source = "steamgriddb";
+                }
+            }
+            if (!image) deps.backend.logEvent?.("icons", `no SteamGridDB icon: ${sg?.url ? "not fetched" : sg?.why ?? sg?.error ?? "no answer"}`);
         }
         if (!image) {
-            logger.warn(`Artwork ${appid}: library icon not fetched`);
+            logger.warn(`Artwork ${appid}: library icon not fetched (Steam, the store's own and SteamGridDB all gave none)`);
             return undefined;
         }
-        const source = plan.source === "steamgriddb" ? "steamgriddb" : "steam-cdn";
         const saved = await deps.backend.steamStoreSaveIcon(appid, url, source, plan.steamAppid, image.base64).catch(() => null);
         if (!saved?.path || saved.error) {
-            logger.warn(`Artwork ${appid}: library icon not stored: ${saved?.error ?? "no response"}`);
+            logger.warn(`Artwork ${appid}: library icon not stored (from ${from}): ${saved?.error ?? "no response"}`);
             return undefined;
         }
+        logger.info(`Artwork ${appid}: library icon set from ${from}`);
+        deps.backend.logEvent?.("icons", `library icon set from ${from}`);
         return { path: saved.path, previous: saved.previous ?? "" };
     }
 
@@ -127,8 +148,9 @@ export function createArtwork(deps: ArtworkDeps): ArtworkResolver {
             const { plan, iconUrl, iconFallback } = buildPlan(raw.data, deps.now());
             // The bytes and the icon file exist before the plan reaches the record (and the surface).
             await fetchSlots(appid, plan);
-            if (iconUrl) {
-                const icon = await storeIcon(appid, iconUrl, plan, iconFallback);
+            // eligible with no Steam icon address (or a bad one): the store's own icon, then SteamGridDB's, are still tried
+            if (iconUrl || raw.data.iconEligible === true) {
+                const icon = await storeIcon(appid, iconUrl ?? "", plan, iconFallback);
                 if (icon) plan.icon = icon;
             }
             part = { status: "ok", source: raw.source, checkedAt: raw.checkedAt, data: plan };

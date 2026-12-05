@@ -3,7 +3,7 @@
 import { DialogButton } from "@steambrew/client";
 import { CONTROL_GAP } from "../components";
 
-export const SETUP_STEPS = ["Metadata", "Achievements", "Rules", "Games"] as const;
+export const SETUP_STEPS = ["Game sources", "Achievements", "Rules", "Games"] as const;
 
 /** `reach`: the furthest step the user may open now (onboarding gates the steps after it). */
 export function Timeline({ step, visited, reach, onStep }: { step: number; visited: ReadonlySet<number>; reach: number; onStep: (step: number) => void }) {

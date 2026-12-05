@@ -437,6 +437,12 @@ function M.get_or_fetch(shortcut_appid)
     fetched_at = os.time(),
     achievements = schema_list,
   }
+  -- Rebuilt at every call: the stored set's converted icons and provider rarity are kept, the rest converted within
+  -- emu_icons' budget (Steam refuses file:///).
+  local prev = store_mod.get_state(s_appid)
+  local old = prev and prev.schema_appid == "xenia_" .. game.title_id and prev.schema or nil
+  local icons = require("emu_icons").describe(require("emu_icons").apply(schema, old))
+  if icons then logger:info(string.format("[xenia] set for shortcut %d: %s", s_appid, icons)) end
   store_mod.save_schema_and_sync(s_appid, "xenia_" .. game.title_id, schema, merged, "xenia")
   local state = store_mod.get_state(s_appid) or {}
   state.schema, state.unlocks = schema, merged

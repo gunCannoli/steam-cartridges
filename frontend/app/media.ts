@@ -68,7 +68,8 @@ export function createMedia(deps: MediaDeps): MediaResolver {
 
     async function ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined): Promise<Part<CommunityMedia>> {
         latestAppid = appid;
-        if (identity?.data?.native) {
+        // A store game with a Steam match keeps its pushed media (the surface fills Steam's section when Steam has no content of its own).
+        if (identity?.data?.native && deps.records.get(appid)?.provided?.status !== "ok") {
             const part: Part<CommunityMedia> = { status: "unsupported", message: "steam" };
             deps.records.update(appid, { media: part });
             return part;

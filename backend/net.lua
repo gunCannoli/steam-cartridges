@@ -236,7 +236,7 @@ end
 local function without_source(opts)
   local out = {}
   for k, v in pairs(opts or {}) do
-    if k ~= "source" then out[k] = v end
+    if k ~= "source" and k ~= "expected" then out[k] = v end
   end
   return out
 end

@@ -205,6 +205,62 @@ function M.get_state(shortcut_appid, native_appid)
   }
 end
 
+--- Emulator sources whose lists carry no rarity of their own (their global_pct is a per-grade default).
+M.RARITY_SOURCES = { rpcs3 = "ps3", shadps4 = "ps4", vita3k = "vita", xenia = "x360" }
+--- A provider's rarity is asked again after this long (it moves slowly).
+M.RARITY_TTL_S = 30 * 24 * 3600
+--- The provider matcher's generation: a list a provider filled only in part under an older one is asked once more
+--- (2: Exophase fills by position what the names left, a regional disc's translated trophy names).
+M.RARITY_MATCHER = 2
+
+--- The stored emulator sets whose rarity a provider may fill: { { appid, title, platform, achievements = { {id, name} } } },
+--- those with none yet, one older than RARITY_TTL_S, or one filled only in part under an older matcher. Disk only.
+function M.rarity_wanted(now_s)
+  local s = load()
+  local now = now_s or os.time()
+  local out = {}
+  for key, sc in pairs(s.shortcuts or {}) do
+    local platform = type(sc) == "table" and M.RARITY_SOURCES[tostring(sc.source)] or nil
+    local schema = platform and sc.schema_appid and s.schemas[to_schema_key(sc.schema_appid)] or nil
+    if schema and type(schema.achievements) == "table" and #schema.achievements > 0 then
+      local r = type(schema.rarity) == "table" and schema.rarity or nil
+      local partial_old = r and (tonumber(r.matched) or 0) < (tonumber(r.total) or 0) and (tonumber(r.v) or 1) < M.RARITY_MATCHER
+      if not r or partial_old or (tonumber(r.at) or 0) < now - M.RARITY_TTL_S then
+        local list = {}
+        for _, a in ipairs(schema.achievements) do list[#list + 1] = { id = tostring(a.id), name = tostring(a.name or "") } end
+        out[#out + 1] = { appid = tonumber(key), title = tostring(schema.title or ""), set_title = type(schema.set_title) == "string" and schema.set_title or nil,
+          platform = platform, achievements = list }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.appid < b.appid end)
+  return out
+end
+
+--- Writes a provider's rarity into a shortcut's stored emulator set: `by_id` = { [achievement id] = percent 0-100 }.
+--- Only ids of the set and numbers in range are taken; the others keep their value. Returns the count written, or nil
+--- and why. `schema.rarity` = { source, at, matched, total } says where the figures came from.
+function M.set_rarity(shortcut_appid, by_id, source)
+  local s = load()
+  local sc = s.shortcuts[tostring(math.floor(tonumber(shortcut_appid) or 0))]
+  if not sc or not M.RARITY_SOURCES[tostring(sc.source)] then return nil, "not an emulator set" end
+  local schema = sc.schema_appid and s.schemas[to_schema_key(sc.schema_appid)] or nil
+  if not schema or type(schema.achievements) ~= "table" then return nil, "no stored set" end
+  if type(by_id) ~= "table" then return nil, "no rarity" end
+  local n = 0
+  for _, a in ipairs(schema.achievements) do
+    local v = tonumber(by_id[tostring(a.id)])
+    if v and v == v and v >= 0 and v <= 100 then
+      a.global_pct = math.floor(v * 100 + 0.5) / 100
+      n = n + 1
+    end
+  end
+  schema.rarity = { source = tostring(source or "provider"):sub(1, 32), at = os.time(), matched = n, total = #schema.achievements,
+    v = M.RARITY_MATCHER }
+  save_deferrable()
+  return n
+end
+
 --- Points a shortcut's Steam binding at another Steam game (or at none, nid 0). The unlocks belong to the game they
 --- were earned in: they are parked under its appid, and the new game's parked ones (an earlier link) come back, so a
 --- wrong match never mixes two games' progress and an undone one loses nothing. Only a binding to a Steam game moves:

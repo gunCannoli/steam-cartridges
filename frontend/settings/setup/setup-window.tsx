@@ -17,6 +17,7 @@ import { backend, type ProviderStatus, type SetupGame } from "../../ports/backen
 import { alreadySetUpInScope, inScopeCount, nextBlockedReason, pendingInScope, reachableStep, sourcesOn, toScanInScope } from "../../domain/onboarding";
 import type { SetupFilter } from "../../domain/library-setup";
 import { GamesStep } from "./step-games";
+import { countPendingStoreGames, runSync } from "../../third-party/store-sync";
 import { ScanWarning, StepIntro } from "./step-intro";
 import { SETUP_STEPS, Timeline } from "./timeline";
 
@@ -24,7 +25,7 @@ import { SETUP_STEPS, Timeline } from "./timeline";
 const NOWRAP_BUTTON = { ...BUTTON_STYLE, whiteSpace: "nowrap" } as const;
 
 const HINTS = [
-    "Where Game Info, artwork and media come from.",
+    "Where your games, their Game Info, artwork and media come from.",
     "How a game's achievements are found. A game with no match can be linked by hand in the Games step, or marked as having none.",
     "Which games the plugin may scan: only the games your rules allow.",
     "Detect proposes a game for each shortcut; you answer each one. Only the games you validate are fetched.",
@@ -53,6 +54,7 @@ export function LibrarySetupWindow({
     const [visited, setVisited] = useState<ReadonlySet<number>>(new Set([startStep]));
     const [closing, setClosing] = useState(false);
     const [confirmSkip, setConfirmSkip] = useState(false);
+    const [pendingStoreGames, setPendingStoreGames] = useState(0);
 
     const readLibrary = () => {
         void ctx.setup
@@ -68,9 +70,27 @@ export function LibrarySetupWindow({
         readLibrary();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-    // The Rules step reads the library again: the answers may have changed in step 4.
+    // The Rules step reads the library again and counts pending third-party store games offline (no shortcuts added yet).
+    // Step 4 (Games) adds the installed third-party store shortcuts so they can be confirmed; full data fetches only after validation.
     useEffect(() => {
-        if (step === 2) readLibrary();
+        if (step === 2) {
+            readLibrary();
+            void countPendingStoreGames()
+                .then((n) => {
+                    setPendingStoreGames(n);
+                    if (n > 0) backend.logEvent("setup", `step 3 store count: pending=${n}`);
+                })
+                .catch(() => setPendingStoreGames(0));
+        }
+        if (step === 3) {
+            void runSync().then((added) => {
+                if (added > 0) {
+                    backend.logEvent("setup", `store sync before step 4: added=${added}`);
+                    setPendingStoreGames(0);
+                    readLibrary();
+                }
+            }).catch(() => undefined);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [step]);
 
@@ -101,7 +121,8 @@ export function LibrarySetupWindow({
         detected: rows.length,
         inScope: inScopeCount(rows, inScope),
         alreadySetUp: alreadySetUpInScope(rows, inScope),
-        toScan: toScanInScope(rows, inScope),
+        toScan: toScanInScope(rows, inScope) + pendingStoreGames,
+        pendingStoreGames,
     };
 
     const finish = async (skipped: boolean) => {

@@ -1,5 +1,6 @@
 // Game Data editor: the few inline styles its parts share (features plan F1).
 import type { CSSProperties } from "react";
+import { BUTTON_STYLE, CONTROL_GAP } from "../components";
 
 /** The one native control Steam has no component for (the description): dressed like Steam's text field. */
 export const TEXTAREA_STYLE: CSSProperties = {
@@ -31,3 +32,9 @@ export function tint(missing: boolean): CSSProperties {
 /** The editor's action runner (modal.tsx): `progress` shows (with Steam's spinner) in the card `from` while `work` runs,
  *  then `done` or the error. `delayUpdate` pauses library refresh/removal so users can see confirmation. */
 export type RunAction = (work: () => Promise<{ error?: string; message?: string; delayUpdate?: boolean } | void>, done: string, progress?: string, from?: string) => void;
+
+/** The source row of the Game data source and Achievements cards: the dropdown takes the row, the button sits at its right. */
+export const SOURCE_ROW_STYLE: CSSProperties = { display: "flex", gap: CONTROL_GAP, alignItems: "center", width: "100%", minWidth: 0 };
+
+/** Link and Set up share one width, so the two cards' buttons line up like the onboarding's Back / Next. */
+export const SOURCE_BUTTON_STYLE: CSSProperties = { ...BUTTON_STYLE, width: 112, minWidth: 112, flexShrink: 0 };

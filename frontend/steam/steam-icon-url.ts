@@ -19,6 +19,17 @@ export function parseSteamIcon(icon: string | undefined | null, nativeAppId: num
     return m ? { app: Number(m[1]), file: m[2]! } : undefined;
 }
 
+/** The one Steam host that answers a picture with `Access-Control-Allow-Origin: *` (checked 2026-12-03); the `cdn` and
+ *  `community` hosts send no CORS header, so a canvas cannot read their pictures. */
+export const STEAM_ICON_CORS_HOST = 'https://shared.fastly.steamstatic.com/community_assets/images/apps/';
+
+/** Where to download a Steam picture whose pixels are read (the grey icon): the CORS host for a Steam achievement picture,
+ *  the address unchanged for anything else. The address Steam draws stays the one `steamIconUrl` gives. */
+export function steamIconCorsAddress(url: string): string {
+    const p = parseSteamIcon(url, undefined);
+    return p ? `${STEAM_ICON_CORS_HOST}${p.app}/${p.file}` : url;
+}
+
 /** The address of a Steam picture on a host. */
 export function steamIconAddress(app: number, file: string, host: SteamIconHost = 'cdn'): string {
     return `${STEAM_ICON_HOSTS[host]}${app}/${file}`;

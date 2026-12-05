@@ -80,7 +80,31 @@ local function persist_port(appid, res, err)
   return { schema = res.schema, unlocks = res.unlocks, answered_by = source }
 end
 
+--- A list the user linked by hand on the Cartridge page from an Exophase game page (ADR-0122 phase 2): it wins over every
+--- detected source until another choice replaces it. Kept as stored (the page changes rarely; Link again to read it anew).
+local function exophase_link(appid)
+  local st = store.get_state(appid)
+  if st and st.source == "exophase" and type(st.schema) == "table" and type(st.schema.exophase_url) == "string" then return st end
+  return nil
+end
+
 local SOURCES = {
+  {
+    name = "exophase",
+    supports = function(ctx) return ctx.appid ~= nil and exophase_link(ctx.appid) ~= nil end,
+    fetch = function(appid)
+      local st = exophase_link(appid)
+      if not st then return nil, "no Exophase link" end
+      -- Icons the link's save had no time for are written a batch per refresh (a save converts only a few seconds' worth:
+      -- Millennium ends an RPC after 30 s, and a 37-icon list took 35 s).
+      if M.exophase_icons_due(st.schema) then
+        local made, failed = M.exophase_icons(st.schema)
+        store.save_schema_and_sync(appid, st.schema_appid, st.schema, st.unlocks or {}, "exophase")
+        require("plog").event("ach", string.format("Exophase icons batch: made=%d failed=%d left=%s", made, failed, tostring(M.exophase_icons_due(st.schema))))
+      end
+      return { schema = st.schema, unlocks = st.unlocks or {} }
+    end,
+  },
   {
     name = "provided",
     supports = function(ctx) return ctx.appid ~= nil and provided_set(ctx.appid) ~= nil end,
@@ -241,11 +265,25 @@ function M._resolve(appid, ctx)
   return { status = "error", message = tostring(last_err or "no source returned a schema"), checkedAt = now_ms() }, nil
 end
 
---- Whether a pack's stored schema can be rebuilt with more icons now (see src_native_ports.icons_due). Disk only.
+--- Whether a pack's stored schema can be rebuilt with more icons now (see src_native_ports.icons_due), or an emulator
+--- set still has icons to convert (emu_icons: a batch per call, Steam refuses file:///), or a RetroAchievements set still
+--- has badges to write as files (ra_badges.due). Disk only.
 function M.icons_due(appid)
   local entry = (M.deps.entry or default_entry)(appid)
   if entry == nil then return false end
-  local ok, due = pcall(dep("icons_due", "src_native_ports", "icons_due"), entry, store.get_state(appid))
+  local st = store.get_state(appid)
+  if st and st.schema and require("achievements_store").RARITY_SOURCES[tostring(st.source)] then
+    local okE, dueE = pcall(require("emu_icons").due, st.schema)
+    if okE and dueE then return true end
+  end
+  -- The RetroAchievements source's badges still on RetroAchievements' host (ADR-0126: a batch per fetch).
+  if st and st.schema and tostring(st.source) == "retroachievements" then
+    local okR, dueR = pcall(require("ra_badges").due, st.schema.achievements)
+    if okR and dueR then return true end
+  end
+  -- An Exophase link whose icons are still partly on Exophase's host (a batch per refresh).
+  if st and st.schema and tostring(st.source) == "exophase" and M.exophase_icons_due(st.schema) then return true end
+  local ok, due = pcall(dep("icons_due", "src_native_ports", "icons_due"), entry, st)
   return ok and due == true
 end
 
@@ -326,6 +364,150 @@ function M.stored_appids()
 end
 
 
+--- The hash check of a RetroAchievements link: does the shortcut's ROM hash to game `gid`? (ADR-0122: shown before saving.)
+local function ra_hash_status(entry, gid)
+  if not entry then return "none" end
+  local ra = require("retroachievements")
+  local rom = ra.extract_rom_path(entry.exe, entry.launch_options)
+  if not rom then return "no_rom" end
+  local md5 = ra.compute_rom_md5(rom)
+  if not md5 then return "hash_failed" end
+  local matched_id = ra.get_game_id_by_md5(md5)
+  if matched_id and tonumber(matched_id) == gid then return "verified" end
+  return matched_id and "mismatch" or "unmapped"
+end
+
+local preview_cache = {} -- s_appid -> { gid, schema, unlocks, at } (ms); read by set_source within 5 min
+local PREVIEW_TTL_MS = 5 * 60 * 1000
+
+local function ra_gid(target)
+  if not target or target == "" then return nil, "missing RetroAchievements URL or game id" end
+  local gid = tonumber(tostring(target):match("/game/(%d+)") or tostring(target):match("(%d+)"))
+  if not gid or gid <= 0 then return nil, "invalid RetroAchievements game id" end
+  return gid
+end
+
+--- Fetch a RetroAchievements set (or the preview's copy) without saving it.
+local function ra_fetch(s_appid, gid, entry)
+  local c = preview_cache[s_appid]
+  if c and c.gid == gid and now_ms() - c.at < PREVIEW_TTL_MS then return c.schema, c.unlocks end
+  local ra = require("retroachievements")
+  if require("net").is_paused("retroachievements") then
+    require("plog").event("ach", "RetroAchievements set not fetched now: the source is paused after a 429")
+    return nil, "RetroAchievements is rate-limiting requests; the set will be fetched shortly"
+  end
+  local creds = ra.get_credentials(entry and entry.exe) or {}
+  local schema, unlocks = ra.fetch_game_data(gid, creds.username, creds.token, true, creds.api_key)
+  if not schema then return nil, "could not fetch game data for RetroAchievements game " .. tostring(gid) end
+  preview_cache[s_appid] = { gid = gid, schema = schema, unlocks = unlocks or {}, at = now_ms() }
+  return schema, unlocks or {}
+end
+
+--- PreviewAchievementSource: the game a RetroAchievements link would give, and the hash check, nothing saved.
+function M.preview_ra(s_appid, target)
+  local gid, err = ra_gid(target)
+  if not gid then return { error = err } end
+  local entry = (M.deps.entry or default_entry)(s_appid)
+  local schema, ferr = ra_fetch(s_appid, gid, entry)
+  if not schema then return { error = ferr } end
+  local hash_status = ra_hash_status(entry, gid)
+  require("plog").event("ach", "RetroAchievements preview ok=true total=" .. tostring(schema.total) .. " hash=" .. hash_status)
+  return { ok = true, game_id = gid, title = schema.title, console = schema.console, total = schema.total, hash_status = hash_status }
+end
+
+M.EXOPHASE_ICON_MAX = 200
+--- Icons written per call, and the seconds a call may spend on them (whichever ends first): far under the 30 s RPC limit.
+M.EXOPHASE_ICON_BATCH = 12
+M.EXOPHASE_ICON_SECONDS = 8
+
+--- What the popup says for an Exophase failure.
+function M.exophase_error(why)
+  local w = tostring(why or "")
+  if w == "address" then return "That is not an Exophase game page. Paste the address of the game's Achievements or Trophies page on exophase.com." end
+  if w == "paused" or w == "cloudflare" or w:match("^status%-[45]") or w == "network" then
+    return "Exophase did not answer (" .. w .. "). Try again later."
+  end
+  if w == "no awards" then return "That Exophase page lists no achievements." end
+  return "Could not read that Exophase page (" .. w .. ")."
+end
+
+--- Whether an Exophase list still has icons on Exophase's host that were not tried yet.
+function M.exophase_icons_due(schema)
+  if type(schema) ~= "table" or type(schema.icon_key) ~= "string" then return false end
+  local tried = 0
+  for _, a in ipairs(type(schema.achievements) == "table" and schema.achievements or {}) do
+    if a.icon_file ~= true and tostring(a.icon or ""):find("^https?://") then
+      if a.icon_failed ~= true then return tried < M.EXOPHASE_ICON_MAX end
+    elseif a.icon_file == true then
+      tried = tried + 1
+    end
+  end
+  return false
+end
+
+--- Write a batch of an Exophase list's icons as PNG files under steamui (ADR-0126, so a locked one can be greyed); an
+--- icon that cannot be fetched keeps Exophase's address and is not tried again. Changes the schema. Returns made, failed.
+function M.exophase_icons(schema)
+  local files = require("icon_files")
+  local get = M.deps.icon_get or require("net").get_binary -- binary: a plain get cuts a PNG at its first NUL
+  local clock = M.deps.clock or os.time
+  local started = clock()
+  local made, failed = 0, 0
+  for i, a in ipairs(type(schema.achievements) == "table" and schema.achievements or {}) do
+    if made + failed >= M.EXOPHASE_ICON_BATCH or clock() - started >= M.EXOPHASE_ICON_SECONDS then break end
+    local icon = tostring(a.icon or "")
+    if icon:find("^https?://") and a.icon_failed ~= true and a.icon_file ~= true then
+      local ok, res = pcall(get, icon, { source = "exophase-icons", max_bytes = 2 * 1024 * 1024 })
+      local png = ok and type(res) == "table" and tonumber(res.status) == 200 and res.body or nil
+      local addr = png and files.put_png(schema.icon_key .. "/" .. i .. ".png", png) or nil
+      if addr then a.icon, a.icon_file, made = addr, true, made + 1 else a.icon_failed, failed = true, failed + 1 end
+    end
+  end
+  return made, failed
+end
+
+--- An Exophase page as a stored list (its icons stay on Exophase's address until written: a first batch now, the rest
+--- a batch per refresh). Returns key, schema, made, failed.
+function M.exophase_schema(page)
+  local key = "exo_" .. tostring(page.slug)
+  local list = {}
+  for _, a in ipairs(page.awards or {}) do
+    list[#list + 1] = {
+      id = tostring(a.id), name = tostring(a.name or a.id), description = tostring(a.description or ""),
+      icon = tostring(a.icon or ""), icon_locked = "", hidden = a.hidden == true, global_pct = tonumber(a.global_pct),
+    }
+  end
+  local schema = {
+    title = tostring(page.title or page.slug), total = #list, achievements = list, platform = page.platform,
+    exophase_url = page.url, fetched_at = os.time(), icon_key = key,
+  }
+  local made, failed = M.exophase_icons(schema)
+  return key, schema, made, failed
+end
+
+--- PreviewExophaseSource: a title (Exophase's search, every platform) or a page address (that page), nothing saved.
+--- { ok, choices = { { url, title, details } } } | { error }.
+function M.preview_exophase(text)
+  local ex = M.deps.exophase or require("exophase_rarity")
+  local t = tostring(text or ""):match("^%s*(.-)%s*$")
+  if t == "" then return { error = "Type the game's title or paste its exophase.com page address." } end
+  if t:find("exophase%.com") then
+    local page, why = ex.page(t)
+    if not page then return { error = M.exophase_error(why) } end
+    return { ok = true, choices = { { url = page.url, title = page.title,
+      details = table.concat({ page.platform or "", #page.awards .. " achievements" }, page.platform and " · " or "") } } }
+  end
+  local games, why = ex.search(t, nil)
+  if not games then return { error = M.exophase_error(why) } end
+  local choices = {}
+  for i, g in ipairs(games) do
+    if i > 12 then break end
+    choices[#choices + 1] = { url = g.url, title = g.title, details = (g.platforms ~= "" and (g.platforms .. " · ") or "") .. g.total .. " achievements" }
+  end
+  if #choices == 0 then return { error = "Exophase has no game with that title." } end
+  return { ok = true, choices = choices }
+end
+
 --- Set a shortcut's achievement source by hand (the Game Data editor, Library Setup's validation): "ra" (a
 --- RetroAchievements game id or url), "steam" (refused, ADR-0088), "pack" (an achievement pack's id) or "none".
 --- Any choice but "pack" drops a pack the user gave the game. Fetches the chosen list now. Moved from record_rpc's
@@ -353,52 +535,23 @@ function M.set_source(s_appid, source, target)
     require("fresh_policy").touch(s_appid, "achievements", now_ms())
     return { ok = true, source = "none" }
   elseif source == "ra" then
-    if not target or target == "" then return { error = "missing RetroAchievements URL or game id" } end
-    local gid_str = tostring(target):match("/game/(%d+)") or tostring(target):match("(%d+)")
-    local gid = tonumber(gid_str)
-    if not gid or gid <= 0 then return { error = "invalid RetroAchievements game id" } end
-
-    local ra = require("retroachievements")
-    -- RetroAchievements asked us to slow down (429): do not ask again during Confirm all; the link is kept and the sync fetches the set.
-    if require("net").is_paused("retroachievements") then
-      require("plog").event("ach", "RetroAchievements set not fetched now: the source is paused after a 429")
-      return { error = "RetroAchievements is rate-limiting requests; the set will be fetched shortly" }
-    end
-    -- The same login the normal fetch uses: the emulator's saved one first, then .env (a user with no .env confirmed a game and got
-    -- "could not fetch game data" while the same game loaded fine when its page opened).
+    local gid, err = ra_gid(target)
+    if not gid then return { error = err } end
     local entry = (M.deps.entry or default_entry)(s_appid)
-    local creds = ra.get_credentials(entry and entry.exe) or {}
-    local schema, unlocks = ra.fetch_game_data(gid, creds.username, creds.token, true, creds.api_key)
-    if not schema then
-      return { error = "could not fetch game data for RetroAchievements game " .. tostring(gid) }
-    end
-    local schema_key = "ra_" .. tostring(gid)
-    store.save_schema_and_sync(s_appid, schema_key, schema, unlocks or {}, "retroachievements")
+    local schema, unlocks = ra_fetch(s_appid, gid, entry)
+    if not schema then return { error = unlocks } end
+    preview_cache[s_appid] = nil
+    store.save_schema_and_sync(s_appid, "ra_" .. tostring(gid), schema, unlocks, "retroachievements")
     require("fresh_policy").touch(s_appid, "achievements", now_ms())
-
-    local hash_status = "none"
-    if entry then
-      local rom = ra.extract_rom_path(entry.exe, entry.launch_options)
-      if rom then
-        local md5 = ra.compute_rom_md5(rom)
-        if md5 then
-          local matched_id = ra.get_game_id_by_md5(md5)
-          if matched_id and tonumber(matched_id) == gid then
-            hash_status = "verified"
-          elseif matched_id then
-            hash_status = "mismatch"
-          else
-            hash_status = "unmapped"
-          end
-        else
-          hash_status = "hash_failed"
-        end
-      else
-        hash_status = "no_rom"
-      end
-    end
-
-    return { ok = true, source = "retroachievements", title = schema.title, total = schema.total, game_id = gid, hash_status = hash_status }
+    return { ok = true, source = "retroachievements", title = schema.title, total = schema.total, game_id = gid, hash_status = ra_hash_status(entry, gid) }
+  elseif source == "exophase" then
+    local page, why = (M.deps.exophase_page or require("exophase_rarity").page)(target)
+    if not page then return { error = M.exophase_error(why) } end
+    local key, schema, made, failed = M.exophase_schema(page)
+    store.save_schema_and_sync(s_appid, key, schema, {}, "exophase")
+    require("fresh_policy").touch(s_appid, "achievements", now_ms())
+    require("plog").event("ach", string.format("Exophase list linked by hand: awards=%d icons made=%d failed=%d left=%s", schema.total, made, failed, tostring(M.exophase_icons_due(schema))))
+    return { ok = true, source = "exophase", title = schema.title, total = schema.total, platform = schema.platform }
   elseif source == "steam" then
     return { error = "a Steam achievement list is a visual list only and cannot be unlocked in a custom game: use RetroAchievements or an achievement pack" }
   else

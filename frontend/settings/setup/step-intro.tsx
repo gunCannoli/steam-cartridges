@@ -17,6 +17,8 @@ export interface RulesCounts {
     alreadySetUp?: number;
     /** Games in scope that will actually be looked up or answered. */
     toScan?: number;
+    /** Installed third-party store games that will be added on Step 4 (counted offline on Step 3). */
+    pendingStoreGames?: number;
 }
 
 const LABEL: React.CSSProperties = { fontWeight: 700, fontSize: 14 };
@@ -94,7 +96,7 @@ export function StepIntro({
                             <Item label="SteamGridDB">Artwork and icons, fetched automatically. Needs a free key.</Item>
                             <Item label="ScreenScraper">Game Info, screenshots and manuals; great for retro games. Needs an account.</Item>
                             <Item label="IGDB">Game Info, trailers and artwork; great for retro games. Needs a Twitch Client ID and Secret.</Item>
-                            <div style={TEXT}>You can change this any time in Settings › Metadata.</div>
+                            <div style={TEXT}>You can change this any time in Settings › Game sources.</div>
                         </>
                     )}
                     {step === 1 && (
@@ -156,6 +158,12 @@ export function StepIntro({
                                           )
                                     : undefined
                             }
+                        />
+                    )}
+                    {(counts.pendingStoreGames ?? 0) > 0 && (
+                        <StatRow
+                            label="Third-Party Store games to add"
+                            value={counts.pendingStoreGames!}
                         />
                     )}
                     <StatRow

@@ -5,7 +5,7 @@ import { logger } from "../../logger";
 import type { Surface, SurfaceDeps } from "../../kernel/surface";
 import { keepJsxPatched, type JsxHookDiagnostics } from "../../steam/jsx-hook";
 import { jsxRuntime, steamRequire } from "../../steam/modules";
-import { cleanLinksProps, MARK_PRIVATE_SOURCE, navigationTarget, redirectProps, shortcutSafeApps, unownedOverviewFallback, type RedirectKind } from "./core";
+import { cleanLinksProps, MARK_PRIVATE_SOURCE, NATIVE_SIGNATURES, navigationTarget, sourceMatches, redirectProps, shortcutSafeApps, unownedOverviewFallback, type RedirectKind } from "./core";
 
 /** Set by createNativeLinksSurface (plan § 7.0 D6); open defaults until then. */
 let deps: SurfaceDeps = { isEnabled: () => true, reportError: () => {} };
@@ -27,12 +27,7 @@ let deps: SurfaceDeps = { isEnabled: () => true, reportError: () => {} };
  * The jsx handler is O(1) (guardrail 2): one Map lookup on the element type,
  * then one on the appid.
  */
-const SIGNATURES: [RedirectKind, string[]][] = [
-    ["links", ['"#AppDetails_Links_Store"', '"primarylinks"']],
-    ["friends", ['"CommunityFriendsThatPlay"', '"#AppDetails_SectionTitle_Friends"']],
-    ["community", ['"#AppDetails_SectionTitle_Community"', "LoadAdditionalContent"]],
-    ["event", ['"LibraryAppPartnerEventsPage unmounting"', "LoadAdjacentPartnerEvents"]],
-];
+const SIGNATURES = NATIVE_SIGNATURES;
 
 /** Element type -> kind. Every export of a matched module (only matching props are touched). */
 const TYPES = new Map<unknown, RedirectKind>();
@@ -208,7 +203,7 @@ function resolveTypes(): void {
             continue;
         }
         for (const [kind, needles] of SIGNATURES) {
-            if (needles.every((n) => src.includes(n))) hits[kind].push(id);
+            if (sourceMatches(src, needles)) hits[kind].push(id);
         }
     }
     for (const [kind] of SIGNATURES) {

@@ -45,7 +45,8 @@ M.deps = {
 }
 
 --- The schema's shape version: a schema stored with another one is built again (src_native_ports).
-M.SCHEMA_VERSION = 2
+--- 3: icons are PNG files, no longer data: URLs (ADR-0126).
+M.SCHEMA_VERSION = 3
 
 --- PlayStation trophy points by grade (the shadPS4 source's values: PSN's current platinum weight).
 M.POINTS = { P = 300, G = 90, S = 30, B = 15 }

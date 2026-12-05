@@ -759,9 +759,20 @@ function igdb.fetch_game_metadata(appid, raw_title, shortcut_info, extra_names)
   end
 
   local game = best_game
-  logger:info("Matched IGDB game: '" .. tostring(game.name) .. "' (ID: " .. tostring(game.id) .. ", slug: " .. tostring(game.slug) .. ", category: " .. tostring(game.category) .. ", score: " .. tostring(best_score) .. ")")
+  -- The platform is a certainty signal, never a filter (the user, 2026-12-04): a match on another platform, or with no
+  -- platform known, is still returned, marked so (match_platform) for whoever weighs it.
+  local match_platform = "unknown"
+  if hints.igdb_ids then
+    match_platform = "other"
+    for _, p in ipairs(type(game.platforms) == "table" and game.platforms or {}) do
+      if type(p) == "table" and hints.igdb_ids[tonumber(p.id)] then match_platform = "match" break end
+    end
+  end
+  logger:info("Matched IGDB game: '" .. tostring(game.name) .. "' (ID: " .. tostring(game.id) .. ", slug: " .. tostring(game.slug) .. ", category: " .. tostring(game.category) .. ", score: " .. tostring(best_score) .. ", platform: " .. match_platform .. ")")
 
-  return igdb.to_consolidated_metadata(appid, raw_title, game)
+  local meta = igdb.to_consolidated_metadata(appid, raw_title, game)
+  if type(meta) == "table" then meta.match_platform = match_platform end
+  return meta
 end
 
 --- Fetch full metadata for a specific IGDB game ID

@@ -58,6 +58,22 @@ local function read_u64_be(data, offset)
   return low > 0 and low or os.time()
 end
 
+--- shadPS4's console language (config.toml `consoleLanguage = N`, the console's number), or nil: the first config.toml
+--- in the folders above the trophy folder (the user folder holds both).
+function M.language(trop_dir)
+  local dir = tostring(trop_dir or "")
+  for _ = 1, 6 do
+    local f = dir .. "/config.toml"
+    if file_exists(f) then
+      local v = (utils.read_file(f) or ""):match("[%s]consoleLanguage%s*=%s*(%d+)") or (utils.read_file(f) or ""):match("^consoleLanguage%s*=%s*(%d+)")
+      return tonumber(v)
+    end
+    dir = dir:match("^(.*)/[^/]+$")
+    if not dir then break end
+  end
+  return nil
+end
+
 --- Parses TROP.XML / TROPCONF.SFM into canonical schema achievements
 function M.parse_trop_xml(xml_text, base_dir)
   if not xml_text or #xml_text == 0 then return nil, "empty xml" end
@@ -83,8 +99,8 @@ function M.parse_trop_xml(xml_text, base_dir)
     local detail = trophy_block:match("<detail>(.-)</detail>") or
                    trophy_block:match("<description>(.-)</description>") or ""
 
-    name = name:gsub("&amp;", "&"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
-    detail = detail:gsub("&amp;", "&"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
+    name = require("ps3_trophies").xml_text(name)
+    detail = require("ps3_trophies").xml_text(detail)
 
     local metrics = TROPHY_METRICS[ttype] or TROPHY_METRICS.B
 
@@ -357,8 +373,13 @@ function M.get_or_fetch(shortcut_appid)
 
   -- 1. Check existing state in achievements.json
   local st = store.get_state(s_appid)
-  if st and st.schema and st.schema.ps4_title_id then
-    return st
+  -- A set stored with data: icons and no sources (0.7.8-0.8.0) is rebuilt once from the game's files (ADR-0125: files).
+  if st and st.schema and st.schema.ps4_title_id and not require("emu_icons").needs_rebuild(st.schema) then
+    -- A stored set whose icons are still file:/// (before 0.7.9) or not all converted yet: the next batch.
+    if require("ps3_trophies").clean_stored_text(st.schema) and not require("emu_icons").due(st.schema) then
+      store.save_schema_and_sync(s_appid, st.schema_appid, st.schema, st.unlocks or {}, st.source)
+    end
+    return require("emu_icons").refresh_stored(store, s_appid, st, "shadPS4")
   end
 
   -- 2. Resolve shortcut
@@ -389,9 +410,10 @@ function M.get_or_fetch(shortcut_appid)
   end
 
   -- 4. Parse XML
-  local xml_path = trop_dir .. "/TROP.XML"
-  if not file_exists(xml_path) then
-    xml_path = trop_dir .. "/TROPCONF.SFM"
+  -- As shadPS4 reads it: TROP_<consoleLanguage>.XML, then TROP.XML (np_trophy.cpp GetTrophyXmlPath); TROPCONF.SFM last.
+  local xml_path = trop_dir .. "/TROPCONF.SFM"
+  for _, n in ipairs(require("ps3_trophies").names_files(M.language(trop_dir), "XML")) do
+    if file_exists(trop_dir .. "/" .. n) then xml_path = trop_dir .. "/" .. n break end
   end
   local xml_text = utils.read_file(xml_path)
   if not xml_text then
@@ -423,7 +445,12 @@ function M.get_or_fetch(shortcut_appid)
 
   -- 6. Save in achievements_store (atomic sync)
   local schema_key = "ps4_" .. tostring(effective_title_id)
+  -- Icons as data: URLs (Steam refuses file:///), within emu_icons' budget; the rest at the next call.
+  local prev = store.get_state(s_appid)
+  local old = prev and prev.schema_appid == schema_key and prev.schema or nil
+  local icons = require("emu_icons").describe(require("emu_icons").apply(schema, old))
   store.save_schema_and_sync(s_appid, schema_key, schema, unlocks, "shadps4")
+  if icons then logger:info(string.format("shadPS4: set for shortcut %d: %s", s_appid, icons)) end
 
   local final_state = store.get_state(s_appid)
   final_state.schema = schema

@@ -10,6 +10,7 @@ import {
     getLocalUnlocks,
     updateShortcutState,
     startGreySensor,
+    passIconUrlsThroughSteam,
 } from "./store";
 
 export { ensureAchievementsStoreHooked, getLocalAchievements, getLocalSchema, getLocalUnlocks };
@@ -32,10 +33,12 @@ export function createAchievementsSurface(d: SurfaceDeps & { log?: (message: str
             "appAchievementProgressCache.m_achievementProgress",
             "AppDetailsStore.AppDetailsChanged(achievements)",
             "AppDetailsStore.appData.details.achievements",
+            "urlStore.BuildCachedAchievementIconURL",
         ],
         reads: ["achievements"],
         install() {
             startGreySensor();
+            passIconUrlsThroughSteam();
             // Steam may not have created the stores yet: retry for a few seconds (moved from index.tsx, M10).
             if (ensureAchievementsStoreHooked()) return;
             let attempts = 0;

@@ -222,6 +222,26 @@ local function tokens(exe, launch_options)
   return out
 end
 
+--- Vita3K's system language (config.yml `sys-lang`, the console's number), or nil: the portable config beside the data
+--- root, then the one beside the emulator.
+function M.language(exe, launch_options, data_root)
+  local files = {}
+  if type(data_root) == "string" and data_root:match("/portable/fs$") then files[#files + 1] = data_root:gsub("/fs$", "") .. "/config.yml" end
+  for _, tok in ipairs(tokens(exe, launch_options)) do
+    if tok:lower():find("vita3k", 1, true) then
+      local dir = tok:match("^(.*)/[^/]+$") or tok
+      files[#files + 1] = dir .. "/portable/config.yml"
+      files[#files + 1] = dir .. "/config.yml"
+    end
+  end
+  for _, f in ipairs(files) do
+    local text = is_file(f) and utils.read_file(f) or nil
+    local v = text and tonumber(M.config_value(text, "sys-lang"))
+    if v then return v end
+  end
+  return nil
+end
+
 local function default_roots()
   if M.deps.default_roots then return M.deps.default_roots() end
   return platform.locate({ "Vita3K/Vita3K" }, is_dir)
@@ -368,7 +388,12 @@ function M.get_or_fetch(shortcut_appid)
 
   local sfm = utils.read_file(found.conf_dir .. "/TROPCONF.SFM")
   if not sfm then return nil, "cannot read TROPCONF.SFM" end
-  local parsed, err = require("ps3_trophies").parse_tropconf(sfm, found.conf_dir)
+  -- Names as Vita3K reads them: TROP_<sys-lang>.SFM, then TROP.SFM (np/src/trophy/context.cpp).
+  local names
+  for _, n in ipairs(require("ps3_trophies").names_files(M.language(sc.exe, sc.launch_options, found.data_root))) do
+    if is_file(found.conf_dir .. "/" .. n) then names = utils.read_file(found.conf_dir .. "/" .. n) break end
+  end
+  local parsed, err = require("ps3_trophies").parse_set(sfm, names, found.conf_dir)
   if not parsed then return nil, err end
   for _, a in ipairs(parsed.achievements) do
     a.icon = file_url(found.conf_dir .. "/TROP" .. a.id .. ".PNG")
@@ -391,10 +416,17 @@ function M.get_or_fetch(shortcut_appid)
     vita_npcommid = found.npcommid,
     native_appid = 0,
     title = sc.name or sc.appname or found.title_id,
+    set_title = parsed.title_name,
     total = parsed.total,
     fetched_at = os.time(),
     achievements = parsed.achievements,
   }
+  -- Rebuilt at every call: the stored set's converted icons and provider rarity are kept, the rest converted within
+  -- emu_icons' budget (Steam refuses file:///).
+  local prev = store_mod.get_state(s_appid)
+  local old = prev and prev.schema_appid == "vita_" .. found.npcommid and prev.schema or nil
+  local icons = require("emu_icons").describe(require("emu_icons").apply(schema, old))
+  if icons then logger:info(string.format("[vita3k] set for shortcut %d: %s", s_appid, icons)) end
   store_mod.save_schema_and_sync(s_appid, "vita_" .. found.npcommid, schema, unlocks, "vita3k")
 
   local state = store_mod.get_state(s_appid) or {}

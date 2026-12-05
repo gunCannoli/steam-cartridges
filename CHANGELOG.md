@@ -7,6 +7,171 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.0-beta] - 2026-12-05
+
+### Added
+
+- **Cartridge page: Exophase and Store game sources.** Properties › Cartridge can link a game's achievements to an
+  Exophase page, and a game to an installed store game (Xbox, Epic and the rest, even with that store's auto-add off),
+  with an Unlink button. Exophase icons are written a batch per refresh, so a long list saves in under a second.
+- **Link a Steam game by its app ID or store link** (Properties › Cartridge › Steam): besides a title, the field takes
+  the number from the game's store address or the link itself (`store.steampowered.com/app/…`, `steamcommunity.com/app/…`,
+  SteamDB, `s.team/a/…`), so an unlisted or delisted game Steam's search does not show can be linked. An ID whose store page
+  is gone is still offered, with a warning (and the name Steam's library knows, if you own it); an app that is not a game
+  (soundtrack, DLC) says so.
+- **Battle.net, EA app, Humble, Amazon Games, itch.io and Rockstar as Metadata sources** (Metadata › Add source): these
+  stores need no sign-in; adding one lets auto-add bring in the games installed from it (their names; Game Info comes from
+  your other sources). Removing it stops auto-add for that store and keeps the shortcuts it made.
+- **Bloodborne PC (`droogie/bbhost`) achievement support**: recognises `bbhost.exe` (`bbhost` on Linux) as a built-in
+  native port (`bloodborne_bbhost`), reads unlocks from `trophies.txt` (via `bbhost.toml` `paths.data`, local `data/`,
+  or `%LOCALAPPDATA%/bbhost/data` / `~/.local/share/bbhost/data`), and reads trophy icons from `paths.app0`
+  (`sce_sys/trophy/trophy00.trp`); the shipped `bloodborne` achievement pack also includes `bbhost`.
+- **Third-party stores in Library Setup & certainty scale**: store games matched by shortcut link/folder rate
+  `Certain` (`▮▮▮▮`), title matches rate `Likely`/`Possible`; onboarding Step 3 counts pending store games offline
+  without fetching, Step 4 adds them for confirmation (full data fetched only after validation), and timed/launch store
+  sync updates `Games to set up`.
+- **Third-Party Stores built in** (merged from `steam-cartridges-third-party`): installed games from Xbox, GOG, Ubisoft
+  Connect, EA app, Battle.net, Rockstar, Humble, Amazon Games, and itch.io are detected and optionally auto-added into
+  per-store collections, with Steam notification muting while playing and **Skip games already on Steam** (in
+  **Third-Party Stores** below General). **Auto-add runs only for stores you added as a source**: Xbox, GOG and Ubisoft once
+  signed in under Achievements, the others under Metadata; nothing is added before that. During onboarding the games wait
+  for Library Setup (steps 3-4); a store added later has its games added to **Games to set up**, fetched once you confirm
+  them. Epic stays with the `steam-epic-games` plugin. Users of `steam-cartridges-third-party` keep the stores they already
+  had auto-added (carried over once).
+- **Connected Store & Exophase accounts** (`Exophase`, `Xbox`, `GOG`, `Ubisoft`) live under **Achievements › Add source**
+  (hidden until added); **External Store Games** in **Library Analytics** opens detected games per store; emulator
+  Exophase rarity toggle lives in **Emulator Status**.
+- **One-time migration** from `steam-cartridges-third-party` copies credentials, store data, and settings automatically
+  and disables the standalone plugin to prevent duplicate background loops.
+- **Weak-API resilience for Exophase**: Cloudflare challenges, rate limits, timeouts, or unexpected responses pause
+  Exophase lookups cleanly so the rest of the plugin keeps working.
+- **RPCS3 games show their trophy list as soon as they are added to Steam.** Before, the list appeared only after RPCS3 had
+  run the game once. It is now read from the game's own trophy file (inside the `.iso` or the game folder), every trophy
+  locked. Your unlocks still appear only after you play the game in RPCS3: RPCS3 writes them nowhere else.
+- **Real trophy rarity for emulator games**, read from Exophase (no account needed; Emulator Status › "Trophy rarity from
+  Exophase", on by default). With it off, or while Exophase is down, the lists keep their estimated rarity and everything
+  else works the same. For extensions: API 1.4.0 adds `listAchievementSetsForRarity` and `reportAchievementRarity`.
+
+### Changed
+
+- **One collection per store.** Auto-add files a store's games into your collection named after the store (for example
+  "Xbox") when you have one, and creates it with the plain name when you do not; no "(Third Party)" collection is made any more.
+  A "(Third Party)" collection from an earlier version is emptied into the store-named one at the next start and then deleted (ADR-0128).
+- **"Metadata" is now "Game sources", and every store is one, with no sign-in** (Settings › Game sources and Library
+  Setup step 1): Xbox, GOG and Ubisoft Connect join Battle.net, EA app, Rockstar, Humble, Amazon Games and itch.io.
+  Adding a store adds the games it installed on this PC; removing it stops that and keeps the shortcuts. Signing in to
+  Xbox, GOG or Ubisoft under Achievements is now for their achievements only. If you were signed in to one, its game
+  source is added for you once, so nothing stops being added.
+- **Exophase is first in Achievements › Add source**: achievements for EA, Battle.net, Xbox, GOG and Ubisoft games from
+  your public Exophase profile, with only your username.
+- **Sharper achievement icons from Exophase**: lists that come from Exophase (EA, Battle.net, and the fallback for Xbox,
+  Epic, GOG and Ubisoft) now take Exophase's large icon (240 px where it has one) instead of its 64 px one. Steam's own
+  icons still come first when the game is also on Steam with the same achievements. Every store icon is now cut to its
+  exact centre square, and the grey copy of a locked achievement is cut the same way, so no icon is ever stretched or
+  squeezed.
+- **The Link and Set up popups are now the Add source window's size**, and the field's hint says that Search looks the
+  game up before anything is saved (it used to be a separate row with nothing to click).
+- **Clearer source descriptions in Add source**: Battle.net, EA app, Humble, Amazon Games, itch.io and Rockstar say they
+  add each installed game with its name, ready to launch, and that Library Setup fills in Game Info and artwork (EA and
+  Battle.net: achievements through Exophase). Xbox, GOG and Ubisoft say that signing in also adds their installed games.
+- **The Cartridge page's Game data source and Achievements cards** match Library Setup: the dropdown fills the row, and
+  **Link** and **Set up** (no more "…") are one size at the row's right, like Back and Next. Their popups are drawn like
+  Library Setup's Add source window: a titled section, and the status with the buttons on the right of the last card
+  (Search / Cancel, Back / Confirm / Cancel, Retry / Close), with no empty black area under them.
+- **Emulator trophy icons are now picture files** (RPCS3, shadPS4, Vita3K, Xenia): written once next to Steam's own
+  interface files and loaded from there, instead of being packed into `achievements.json`. They show at full size, a whole
+  set is ready during Library Setup's fetch (38 icons in a few hundredths of a second), and the achievements file shrinks
+  (about 1.3 MB less per PS3 game). A picture that is not square is cut to its centre square rather than stretched. If a
+  Steam update removes the folder, the icons are written again the next time the game is opened.
+- **Every achievement icon is now a picture file**, not only emulator trophies: RetroAchievements badges, achievement
+  packs, built-in native ports (Bloodborne) and store icons (Xbox and others) are written once as square PNGs next to
+  Steam's interface files, like the emulator ones. Locked achievements show the same picture in grey (made by the page,
+  transparency kept), and the achievements file no longer carries pictures. Existing games convert by themselves: a
+  native port or pack list is rebuilt once with every unlock kept, old badge caches are reused without downloading again,
+  and a large RetroAchievements set finishes over a few views.
+- **Games whose platform signals disagree are still looked up.** Library Setup used to stop such a game and ask for a
+  manual link; it is now searched by its title alone and proposed at a lower certainty, marked as disputed. Only a game
+  nothing was found for asks you to link it.
+- **Trophy names follow the emulator's language** (RPCS3's system language, Vita3K's and shadPS4's console language), as
+  the emulator itself shows them; the game's default names otherwise.
+- **Cartridge page and Game Data editor:** the three game-data source cards (Steam, IGDB, ScreenScraper) are now one
+  "Game data source" card and the achievements card uses a dropdown (RetroAchievements, Achievement pack, No
+  achievements), each opening a step-by-step popup (`LinkWizard`); the RetroAchievements ROM hash check is shown before
+  confirming; searches give up after 30 s and saves after 60 s, with Retry.
+
+### Fixed
+
+- **A store game's Community Content is no longer blank.** A store game matched to a Steam game (Fortress Merge) shows that
+  Steam game's own Community Content first. When Steam has none, or its cards never lay out (seen live: 8 cards, no rows), the
+  store's own screenshots (Xbox) and IGDB's take over, and the log says so (`Community: Steam's own content ... did not lay out`).
+  Pictures pushed by a store are also served outside the routing rules.
+- **A store game's library icon is no longer left as the 32 px exe icon.** When Steam's own icon is missing or not served,
+  the store's own icon is used (Xbox: 256 px), then SteamGridDB's. The store icon had been refused with "url not allowed";
+  bytes already downloaded are now accepted from any host (they must still be a PNG, JPEG or ICO). The log says which source set it.
+- The Third Party migration log line now says what happened: whether the old folder was found, how many steps failed, why the
+  config step could not run, and whether the marker was written. A step that failed leaves the marker unwritten, so the
+  next start tries again (every step is safe to repeat). Steam's folder unknown now logs a warning instead of nothing.
+- A log line the backend could not take in the first seconds of a start (R5's "game sources carried from sign-ins") is tried
+  again after 2, 5 and 15 seconds instead of being dropped.
+- Steam's collection calls made while moving a store's collection are given 8 seconds, so a call that never answers cannot stall auto-add.
+- Exophase icons are real PNG files (the download cut them at the first zero byte) and are found on pages with tooltips.
+- Ready for Steam's beta achievement shape (`schema_v2`, full icon addresses); no change on stable.
+- **A Steam-linked game's Links, Friends, Community and news sections keep pointing at the Steam game on the next Steam
+  beta.** The beta writes its text in a different form, so the plugin no longer recognised those four sections; it now
+  recognises both forms.
+- **Every trophy of a regional PS3 disc gets its real rarity from Exophase**, not only the ones whose names match
+  Exophase's page. The EU Demon's Souls calls five trophies differently ("Master Basher's" for "Master Hitter's"), and
+  those kept the estimated 60 %. When the page has as many trophies as the game, in the same order, the rest are now
+  matched by position. A list filled only in part before is looked up once more at the next Steam start; you don't
+  need to do anything. Exophase is asked with no account, so the game doesn't need to be on your Exophase profile.
+- **Community content for console games now includes ScreenScraper**, not only IGDB (Demon's Souls on PS3 showed IGDB's
+  screenshots and artwork only): the media search now knows the game's platform (the one confirmed in Library Setup, or
+  the emulator's, e.g. RPCS3 for PS3), and a title with an apostrophe is also searched as written. Demon's Souls now gets
+  ScreenScraper's screenshots, artwork and manual too.
+- **Achievement icons come back if their files are removed** (a Steam update or a cleanup of Steam's `steamui`
+  folder): RetroAchievements badges are fetched again and achievement packs and native ports (Bloodborne) are rebuilt
+  once, every unlock kept. Emulator sets and store icons already did this.
+- **Locked emulator trophies showed in colour**: they now show grey like Steam's own locked achievements.
+- **A PS3 game launched by RPCS3 could get another console's Game Info** (Demon's Souls got its PS5 remake): the search
+  now uses the platform you confirmed in Library Setup, or the one the emulator runs, and a game already matched to
+  another platform's release is searched again once.
+- **RPCS3 shortcuts to a disc image listed in RPCS3's games list** (`%RPCS3_GAMEID%:<serial>`) now find the trophy list
+  inside the image.
+- **Real PS3 trophy lists read as empty**: a real game's trophy pack keeps only ids and types in `TROPCONF.SFM`
+  (self-closing `<trophy .../>`) and the names, details and game title in `TROP.SFM`; the list read "no trophy in the
+  pack". It is now read from both, for the game's own `TROPHY.TRP`, RPCS3's installed copy, the title match and Vita3K.
+- **RPCS3's own shortcuts (`%RPCS3_GAMEID%:<serial>`) found no trophies** when RPCS3's `games.yml` listed the game under
+  another serial: the game folder whose `PARAM.SFO` carries the serial is used, and its `TROPHY.TRP` gives the list
+  before the first boot.
+- **Locked achievements of games matched to Steam show grey again.** Since 0.7.6 every grey picture made from Steam's own
+  icons failed: Steam's icon server does not let a page read its pictures' pixels, so those locked achievements stayed in
+  colour. The grey picture is now made from the copy Steam serves for that purpose; the picture shown is unchanged.
+- **A store game you uninstall and install again gets its shortcut back** (GOG, Ubisoft Connect, Battle.net, Humble,
+  Amazon Games, itch.io, EA app). Before, once its shortcut had been removed it was skipped for good. Games caught by this
+  come back by themselves at the next start.
+- **A store launcher that cannot be read (removed, or its files busy) no longer counts as every game uninstalled**, so its
+  shortcuts are not removed.
+- **Moving from Steam Cartridges: Third Party keeps your newest data.** An older copy of its files, left in Steam
+  Cartridges' folder by Third Party 0.2.0 and earlier, no longer wins over the current one (it forgot shortcuts auto-add had
+  made). Already moved: the newer files are put back at the next start; the older ones stay beside them as `.pre-merge`.
+- **The move no longer rewrites Millennium's `config.json`**: only the old plugin's name leaves the enabled list (empty
+  lists in it stayed lists, not `{}`). Your saved Third Party switches are really kept now, and the old plugin is switched
+  off again if it comes back.
+- **The first start after updating no longer runs store auto-add twice** while the old Third Party plugin is still
+  loaded: that session leaves it to the old plugin.
+- **The log's start-up report has its host line again** (OS, Flatpak, home folder), which Linux reports need.
+- **A store shortcut the plugin removed is no longer counted as its own again after a restart**, so a shortcut you make
+  later with the same name and target is never greyed out or removed by it.
+- **Trophy icons now show for RPCS3, shadPS4, Vita3K and Xenia games.** Steam never loaded them (it refuses pictures
+  straight from your disk). They are now converted the way Bloodborne's are; a big list fills in over a few visits to the
+  game's page. Games you already have are fixed by themselves.
+- **Trophy names with an apostrophe** (and other special characters) no longer show `&apos;` in RPCS3, shadPS4 and Vita3K
+  lists. Lists you already have are fixed by themselves.
+- New log lines for testers: `RPCS3: trophy set ... read from the game's own TROPHY.TRP`, `... icons inlined=N failed=N
+  left=N`, `[rarity] exophase wrote N figure(s)`.
+- **Stopped scanning Steam's module table at boot** (`scan-evaluated=0`) and retried missed Steam component lookups with
+  exponential backoff instead of caching misses forever; added the `[persona]` boot sensor.
+
 ## [0.7.8-beta] - 2026-11-30
 
 ### Fixed

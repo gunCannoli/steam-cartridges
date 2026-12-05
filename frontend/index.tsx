@@ -1,7 +1,9 @@
 import { definePlugin, IconsModule } from "@steambrew/client";
 import { screenSize, showDialog } from "./steam/modal";
 import { friendStore } from "./steam/stores";
+import { personaScanStats } from "./steam/modules";
 import { logger, onLoggerProblem } from "./logger";
+import { initThirdParty } from "./third-party";
 import {
     createCapturesSurface,
     patch as patchLibraryApp,
@@ -584,6 +586,8 @@ export function initGlobalExtensionAPI(): SteamCartridgesAPI {
         reportUnlocks: (appid, unlocks, opts) => achievements.ingestExternal(appid, unlocks, opts),
         reportGame: (appid, game, opts) => provided.reportGame(appid, game, opts),
         reportAchievementSet: (appid, set, opts) => achievements.ingestProvidedSet(appid, set, opts),
+        listAchievementSetsForRarity: () => achievements.raritySets(),
+        reportAchievementRarity: (appid, rarity, opts) => achievements.ingestRarity(appid, rarity, opts),
         forgetGame: (appid, opts) => {
             installState.forget(appid, opts?.providerId);
             return provided.forgetGame(appid, opts);
@@ -690,6 +694,7 @@ async function importOtherPlaytimesOnce(): Promise<void> {
 
 /** Start playtime once Steam's stores are up and ours is active: the one-time import, then the totals. */
 function startPlaytime(): void {
+    bus.on("community.native-fallback", ({ why, cards }) => logToPlugin("community", `Steam's own content for a store game's Steam game ${why}; the store's ${cards} cards are shown`));
     bus.on("shortcut.launched", ({ appid }) => playtime.launched(appid));
     bus.on("shortcut.quit", ({ appid }) => void playtime.quit(appid));
     let started = false;
@@ -985,6 +990,11 @@ async function init() {
     // render at all, so nothing else matters if this fails.
     runner.register(createSectionsSurface(surfaceDeps));
     runner.installAll();
+    try {
+        initThirdParty(extensionApi);
+    } catch (e) {
+        logger.warn("Third-party stores init failed.", e);
+    }
     if (features.isEnabled("sections") && !runner.status().find((s) => s.id === "sections")?.installed) {
         backend.logEvent("boot", "sections restore failed");
         logger.error(
@@ -1208,6 +1218,26 @@ async function init() {
     } catch {
         /* best-effort */
     }
+    // Offline / "?" avatar sensor (30 s after [boot] ready): booleans and counts only, never ids or names.
+    setTimeout(() => {
+        try {
+            const fs = (window as any).friendStore;
+            const selfObj = fs?.m_FriendsUIFriendStore?.self;
+            const p = selfObj?.persona || selfObj?.m_persona;
+            const avatarUrl = typeof p?.avatar_url === "string" ? p.avatar_url : "";
+            const hasSelf = Boolean(fs?.currentUserSteamID && p?.m_bInitialized);
+            const hasAvatar = avatarUrl.length > 0 && !avatarUrl.includes("fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb");
+            const online = typeof p?.m_ePersonaState === "number" ? p.m_ePersonaState : -1;
+            const friendsUi = Boolean((window as any).g_FriendsUIApp?.m_bReadyToRender);
+            const { scanEvaluated, lookups } = personaScanStats();
+            backend.logEvent(
+                "persona",
+                `self=${hasSelf} avatar=${hasAvatar} online=${online} friends-ui=${friendsUi} scan-evaluated=${scanEvaluated} (lookups: ${lookups})`,
+            );
+        } catch {
+            /* diagnostics only */
+        }
+    }, 30_000);
     // Automatically start background sync for un-scraped games after startup
     features.run("background-sync", () => ingest.triggerSync(3000, "startup"));
 }

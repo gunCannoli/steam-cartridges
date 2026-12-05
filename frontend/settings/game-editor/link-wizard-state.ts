@@ -1,0 +1,133 @@
+/**
+ * Pure state machine, types and helpers for the Cartridge page's LinkWizard popup (ADR-0122).
+ * No React or Steam imports so unit tests run in Node without mocks.
+ */
+
+export const FIND_TIMEOUT_MS = 30_000;
+export const SAVE_TIMEOUT_MS = 60_000;
+
+export interface LinkChoice {
+    key: string;
+    label: string;
+    details?: string;
+    warning?: string;
+}
+
+/** A Steam store search result (ports/backend StoreCandidate, repeated here to keep this file import-free). */
+export interface SteamCandidate {
+    steam_appid: number;
+    name: string;
+    by_id?: boolean;
+    kind?: string;
+    unverified?: boolean;
+}
+
+/** One Steam search result as a popup choice: an id with no store page takes the name Steam's own library knows, if any. */
+export function steamChoice(c: SteamCandidate, libraryName: (appid: number) => string | undefined = ownedName): LinkChoice {
+    const owned = c.unverified ? libraryName(c.steam_appid) : undefined;
+    const warning = c.unverified
+        ? "Steam's store has no page for this app (unlisted, removed or region-locked). Linking still works if the ID is right: check the game's page after."
+        : c.kind && c.kind !== "game"
+            ? `This Steam app is a ${c.kind}, not a game.`
+            : undefined;
+    return {
+        key: String(c.steam_appid),
+        label: owned ?? c.name,
+        details: `Steam app ${c.steam_appid}${c.by_id ? " · found by its ID" : ""}`,
+        ...(warning ? { warning } : {}),
+    };
+}
+/** The name Steam's library shows for an app the user owns (a game bought before it was unlisted). */
+function ownedName(appid: number): string | undefined {
+    try {
+        const n = (globalThis as any).appStore?.GetAppOverviewByAppID?.(appid)?.display_name;
+        return typeof n === "string" && n.trim() !== "" ? n : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+export interface LinkSource {
+    id: string; // "steam" | "igdb" | "screenscraper" | "ra" | "pack" | "none"
+    name: string;
+    fields: { label: string; description: string; placeholder?: string }[];
+    parse(values: string[]): string | undefined;
+    find(query: string): Promise<{ choices: LinkChoice[]; error?: string }>;
+    save(choice: LinkChoice): Promise<{ message?: string; error?: string }>;
+}
+
+export type WizardStep =
+    | { at: "input" }
+    | { at: "finding" }
+    | { at: "confirm"; choices: LinkChoice[]; picked: number }
+    | { at: "saving"; choice: LinkChoice }
+    | { at: "result"; ok: boolean; text: string; failedAt?: "find" | "save"; choice?: LinkChoice };
+
+/** Resolves with `work`'s answer, or rejects with Error("timeout") after `ms`. Never cancels `work`. */
+export function withTimeout<T>(
+    work: Promise<T>,
+    ms: number,
+    timer: (fn: () => void, delay: number) => unknown = setTimeout,
+): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        timer(() => {
+            if (settled) return;
+            settled = true;
+            reject(new Error("timeout"));
+        }, ms);
+        work.then(
+            (val) => {
+                if (settled) return;
+                settled = true;
+                resolve(val);
+            },
+            (err) => {
+                if (settled) return;
+                settled = true;
+                reject(err);
+            },
+        );
+    });
+}
+
+const HASH_LINES: Record<string, string> = {
+    verified: "✓ Your ROM's hash matches this game: unlocks will be detected.",
+    mismatch: "⚠ Your ROM's hash belongs to another RetroAchievements game. The list will show, but unlocks may not be detected.",
+    unmapped: "⚠ RetroAchievements does not know your ROM's hash. The list will show, but unlocks may not be detected.",
+    hash_failed: "⚠ Your ROM could not be hashed.",
+    no_rom: "⚠ No ROM found in this shortcut's command.",
+};
+
+/** Line shown under a RetroAchievements match in the Confirm step (D1). */
+export function hashLine(status: string | undefined): string | undefined {
+    if (!status || status === "none") return undefined;
+    return HASH_LINES[status];
+}
+
+/** Human-readable timeout message for `ms` (30 s for search/preview, 60 s for save). */
+export function timeoutText(ms: number): string {
+    const secs = Math.round(ms / 1000);
+    return `did not answer in ${secs} s; check your connection and press Retry`;
+}
+
+/** A bare positive integer, else undefined. */
+export function igdbId(input: string): number | undefined {
+    const cleaned = input.trim();
+    const num = parseInt(cleaned, 10);
+    return !isNaN(num) && num > 0 && String(num) === cleaned ? num : undefined;
+}
+
+/** A bare positive integer, or the id in a screenscraper.fr game page address (`gameid=1234`), else undefined. */
+export function ssId(input: string): number | undefined {
+    const cleaned = input.trim();
+    const fromUrl = cleaned.match(/gameid=(\d+)/i)?.[1];
+    const num = parseInt(fromUrl ?? cleaned, 10);
+    return !isNaN(num) && num > 0 && (fromUrl !== undefined || String(num) === cleaned) ? num : undefined;
+}
+
+/** Steam title search requires at least 2 non-whitespace characters. */
+export function steamQuery(input: string): string | undefined {
+    const t = input.trim();
+    return t.length >= 2 ? t : undefined;
+}

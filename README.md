@@ -16,9 +16,13 @@ own components, on the desktop **and** in Big Picture.
   edits always win. Edit any game by hand with Manual Edit.
 - **Artwork:** a Steam match brings the native portrait, hero, logo and wide art; games without one get artwork and a
   proper library icon from SteamGridDB.
-- **Achievements for non-Steam games:** RetroAchievements for ROMs (hashed locally, no extra tools), RPCS3 and shadPS4
-  trophies, the Bloodborne PC (with icons from your own dump) and Dusklight ports' achievements, and the emulator logs it recognises. They show in Steam's own achievements page, with Steam's own unlock
-  toasts and progress bars. What each source needs: [Achievements.md](Achievements.md).
+- **Your store games in Steam:** the games Xbox, GOG, Ubisoft Connect, Battle.net, the EA app, Humble, Amazon Games,
+  itch.io and Rockstar installed are added as ready-to-launch shortcuts, with no sign-in.
+- **Achievements for non-Steam games:** RetroAchievements for ROMs (hashed locally, no extra tools); RPCS3, shadPS4,
+  Vita3K and Xenia trophies, with real rarity from Exophase; the Bloodborne PC (with icons from your own dump) and
+  Dusklight ports' achievements; Xbox, GOG and Ubisoft achievements with a sign-in, or EA, Battle.net and the others from
+  your public Exophase profile. They show in Steam's own achievements page, with Steam's own unlock toasts and progress
+  bars. What each source adds: [Sources](#sources); what each needs: [Achievements.md](Achievements.md).
 - **Achievement packs:** give any other game achievements with one short file: the program, where the game writes its
   achievements, and the list. No plugin update needed; the plugin reads the game's file whatever its layout. Some packs
   come included and work as they are (Dusklight), and Manual Edit can give any game a pack. How: [Achievement-Packs.md](Achievement-Packs.md).
@@ -28,6 +32,39 @@ own components, on the desktop **and** in Big Picture.
   it looks, navigates and feels like the real thing, controller included.
 
 [![A Game Boy Advance game's page with Steam's native hero, achievements, Game Info and Post-Game Summary](.github/example.png)](.github/example.png)
+
+## Sources
+
+Every source is optional. With none, your games still get Steam's page and Post-Game Summary from your captures.
+Add the ones you want in Settings › Steam Cartridges › **Add source**.
+
+**Game sources: Game Info and artwork**
+
+| Source | What it adds | What you need |
+| --- | --- | --- |
+| Steam Store Mirror | For a PC game that is also on Steam: Steam's own Game Info, artwork and achievement list | Nothing |
+| IGDB | Game Info, trailers, artwork | A free Twitch developer app (Client ID and Secret) |
+| ScreenScraper | Game Info, screenshots, artwork and manuals for console and retro games | A screenscraper.fr account |
+| SteamGridDB | Artwork and an icon for games with no Steam match (empty slots only) | A free API key |
+
+**Store game sources: your installed games, added to Steam**
+
+| Source | What it adds | What you need |
+| --- | --- | --- |
+| Xbox, GOG, Ubisoft Connect, Battle.net, EA app, Humble, Amazon Games, itch.io, Rockstar | The games that launcher installed, as ready-to-launch shortcuts | The launcher installed. No sign-in |
+
+**Achievements**
+
+| Source | What it adds | What you need |
+| --- | --- | --- |
+| RetroAchievements | Achievements and unlocks for ROMs | An account and its Web API key |
+| Emulators | Trophies for PS3 (RPCS3), PS4 (shadPS4), Vita (Vita3K) and Xbox 360 (Xenia) games | The emulator |
+| Achievement Packs | Achievements for Bloodborne PC and Dusklight, and for any other game from one short file | The port, or a pack file ([how](Achievement-Packs.md)) |
+| Xbox, GOG, Ubisoft | That store's achievements, icons, rarity and unlocks | Your account |
+| Exophase | Achievements for EA, Battle.net, Xbox, GOG and Ubisoft games from your public profile, and real trophy rarity for emulator games | Your username (rarity needs nothing) |
+
+Unlocks from RetroArch, DuckStation, PCSX2, Dolphin and PPSSPP show live as you play, from the emulator's own log.
+More on each achievements source: [Achievements.md](Achievements.md).
 
 ## Install
 
@@ -64,8 +101,8 @@ captures Steam already has. The rest is in Steam's Millennium settings under **S
   **(I know what I'm doing, skip)**, the other settings wait and the plugin fetches nothing new (what it already stored
   keeps showing). You need at least one source on and at least one rule (**Scan only these** or **Exclude these**; with
   no rule the plugin scans nothing). Full walkthrough: [Onboarding.md](Onboarding.md).
-- **Metadata:** add your IGDB (Twitch), SteamGridDB or ScreenScraper credentials with **Add source**. Game Info and
-  artwork from the web need at least one of them.
+- **Game sources and achievements:** add them with **Add source** (what each one adds: [Sources](#sources)). Game
+  Info and artwork from the web need at least one of IGDB, ScreenScraper or SteamGridDB.
 - **Achievements:** RetroAchievements finds a game by the hash of its ROM or disc, so the shortcut has to launch a file
   RetroAchievements knows. Steam's own achievements are a list only and cannot be unlocked in a custom game, so the Steam
   Store Mirror is not an achievements source.

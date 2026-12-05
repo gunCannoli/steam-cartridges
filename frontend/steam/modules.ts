@@ -1,4 +1,5 @@
-import { findModuleByExport } from '@steambrew/client';
+import { findModuleByExport, findModuleExport } from '@steambrew/client';
+import { type MissRecord, nextMissRecord, shouldRetryMiss } from '../kernel/module-backoff';
 import { logger } from '../logger';
 
 /** Steam's react/jsx-runtime module: the one every jsx hook patches (steam/jsx-hook.ts, ADR-0041). */
@@ -47,6 +48,7 @@ export function jsxRuntime(): JsxRuntime | undefined {
 interface WebpackRequire {
   (id: string): unknown;
   m: Record<string, unknown>;
+  c?: Record<string, unknown>;
 }
 
 type ChunkGlobal = Array<[string[], Record<string, unknown>, ((r: WebpackRequire) => void)?]>;
@@ -86,43 +88,15 @@ export function steamRequire(): WebpackRequire | undefined {
   return cachedRequire;
 }
 
-/**
- * Every export of every module, evaluated lazily.
- *
- * Evaluating a factory can throw (some modules assume a context they do not
- * have yet), so each is guarded individually and a failure just skips that
- * module rather than aborting the scan.
- */
-function* allExports(): Generator<{ id: string; key: string; value: unknown }> {
-  const req = steamRequire();
-  if (!req) return;
+let scanEvaluatedCount = 0;
+const lookupTimings: string[] = [];
 
-  for (const id of Object.keys(req.m)) {
-    let module: unknown;
-    try {
-      module = req(id);
-    } catch {
-      continue;
-    }
-    if (!module || (typeof module !== 'object' && typeof module !== 'function')) continue;
-
-    let keys: string[];
-    try {
-      keys = Object.keys(module as object);
-    } catch {
-      continue;
-    }
-
-    for (const key of keys) {
-      let value: unknown;
-      try {
-        value = (module as Record<string, unknown>)[key];
-      } catch {
-        continue;
-      }
-      yield { id, key, value };
-    }
-  }
+/** Read-only summary of module-table scans and lookup timings for the [persona] boot sensor. */
+export function personaScanStats(): { scanEvaluated: number; lookups: string } {
+  return {
+    scanEvaluated: scanEvaluatedCount,
+    lookups: lookupTimings.length ? lookupTimings.join("|") : "none",
+  };
 }
 
 /** True when `value` is a class whose prototype has every named method. */
@@ -154,27 +128,53 @@ function isSingletonWith(value: unknown, methods: string[]): boolean {
 }
 
 const resolveCache = new Map<string, unknown>();
+const missBackoff = new Map<string, MissRecord>();
+const warnedMiss = new Set<string>();
 
 /**
  * Find a Steam export by signature, once, and remember the answer.
+ * Failed lookups are retried with exponential backoff rather than cached forever (ADR-0124).
  *
  * `label` is both the cache key and what gets logged when resolution fails, so
  * make it descriptive.
  */
+/**
+ * Find a Steam export by signature via `@steambrew/client`'s module map, without scanning `req.m`.
+ * Failed lookups are retried with exponential backoff rather than cached forever (ADR-0124).
+ */
 export function resolveOnce<T>(label: string, predicate: (value: unknown) => boolean): T | undefined {
   if (resolveCache.has(label)) return resolveCache.get(label) as T | undefined;
+  const now = Date.now();
+  const prevMiss = missBackoff.get(label);
+  if (!shouldRetryMiss(prevMiss, now)) return undefined;
 
+  const started = performance.now();
   let found: unknown;
-  for (const { value } of allExports()) {
-    if (predicate(value)) {
-      found = value;
-      break;
-    }
+  try {
+    found = findModuleExport((value: unknown) => {
+      try {
+        return predicate(value);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    found = undefined;
+  }
+  lookupTimings.push(`${label}=${Math.round(performance.now() - started)}`);
+
+  if (found !== undefined) {
+    missBackoff.delete(label);
+    resolveCache.set(label, found);
+    return found as T;
   }
 
-  if (!found) logger.warn(`Could not resolve ${label}; that feature will be skipped.`);
-  resolveCache.set(label, found);
-  return found as T | undefined;
+  missBackoff.set(label, nextMissRecord(prevMiss, now));
+  if (!warnedMiss.has(label)) {
+    warnedMiss.add(label);
+    logger.warn(`Could not resolve ${label}; will retry with backoff.`);
+  }
+  return undefined;
 }
 
 /** Resolve a class by the methods on its prototype. */

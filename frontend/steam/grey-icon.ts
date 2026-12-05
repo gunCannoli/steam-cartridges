@@ -9,6 +9,15 @@
 // that costs nothing to read is greyed: a `data:` URL (already in memory; Third Party sends its icons cropped to 128 px)
 // or one on Steam's own image hosts (small icons). Any other address stays in colour, as in 0.7.3, and is never fetched
 // here. A session budget caps the fetches on top, and `greyStats` counts everything for the log line.
+//
+// 2026-12-03: every Steam-hosted picture had failed since 0.7.6 (`[grey] failed=` equal to `fetched=` in every session):
+// `cdn.cloudflare.steamstatic.com` sends no CORS header, so the `crossOrigin` load errors. The pixels are now read from
+// Steam's CORS host (`steamIconCorsAddress`); the picture keeps its own address as the key and in the list Steam draws.
+//
+// 2026-12-04 (ADR-0126): this plugin's own icons are PNG files under Steam's steamui (steamloopback.host, same origin: read
+// without a fetch from the network), and the grey picture is a PNG too (a JPEG lost a badge's transparency).
+
+import { steamIconCorsAddress } from "./steam-icon-url.ts";
 
 const SIZE = 128;
 /** Network fetches allowed per session, on Steam's own small-icon hosts only (a brake, not an expected count). */
@@ -36,12 +45,14 @@ const STEAM_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(steamstatic\.com|steamcdn-a\.aka
 
 /**
  * May this picture be greyed here? (pure)
- * - "memory": a data: URL, no network;
+ * - "memory": a data: URL or a file on Steam's own origin (steamloopback.host), no network;
  * - "steam": Steam's own small-icon host, one fetch;
  * - "remote": anything else (a store's CDN, possibly full-size art): never fetched for greying.
  */
 export function greySourceKind(url: string): "memory" | "steam" | "remote" {
     if (/^data:image\//i.test(url)) return "memory";
+    // A file Steam serves from its own steamui folder (emulator trophy icons, ADR-0125): same origin, no network.
+    if (/^https:\/\/steamloopback\.host\//i.test(url)) return "memory";
     if (STEAM_HOSTS.test(url)) return "steam";
     return "remote";
 }
@@ -140,7 +151,11 @@ function make(url: string): void {
             canvas.height = SIZE;
             const ctx = canvas.getContext("2d");
             if (!ctx) return give();
-            ctx.drawImage(img, 0, 0, SIZE, SIZE);
+            // The centre square, like every achievement icon: a picture that is not square is cut, never stretched.
+            const w = img.naturalWidth || SIZE;
+            const h = img.naturalHeight || SIZE;
+            const side = Math.min(w, h);
+            ctx.drawImage(img, Math.floor((w - side) / 2), Math.floor((h - side) / 2), side, side, 0, 0, SIZE, SIZE);
             const px = ctx.getImageData(0, 0, SIZE, SIZE);
             const d = px.data;
             for (let i = 0; i < d.length; i += 4) {
@@ -148,12 +163,13 @@ function make(url: string): void {
                 d[i] = d[i + 1] = d[i + 2] = g;
             }
             ctx.putImageData(px, 0, 0);
-            const out = canvas.toDataURL("image/jpeg", 0.85);
-            give(out.startsWith("data:image/jpeg;base64,") ? out : undefined);
+            // PNG like every achievement icon (ADR-0126): a JPEG turned a transparent badge's background black.
+            const out = canvas.toDataURL("image/png");
+            give(out.startsWith("data:image/png;base64,") ? out : undefined);
         } catch {
             give(); // a tainted canvas (no CORS): the colour picture stays
         }
     };
     img.onerror = () => give();
-    img.src = url;
+    img.src = steamIconCorsAddress(url);
 }

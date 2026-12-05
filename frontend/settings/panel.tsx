@@ -4,6 +4,7 @@ import { Field, PanelSection } from "@steambrew/client";
 import { MetadataSection } from "./panels/metadata";
 import { AchievementsSection } from "./panels/achievements";
 import { ActivitySection } from "./panels/activity";
+import { ThirdPartyStoresSection } from "./panels/third-party-stores";
 import { CommunitySection } from "./panels/community";
 import { RulesSection } from "./panels/rules";
 import { RevisionSection } from "./panels/audit";
@@ -54,6 +55,7 @@ export function SettingsPanel() {
             <MetadataSection />
             <AchievementsSection />
             <ActivitySection />
+            <ThirdPartyStoresSection />
             <CommunitySection />
             <ExpansionsSection panels={extPanels} />
             <RulesSection />

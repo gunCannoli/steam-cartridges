@@ -53,10 +53,15 @@ export interface SetupRowLike {
     /** Sources that failed to answer in the last Detect (only on the row Detect returned, not stored). */
     source_issues?: unknown;
     achievements?: string;
+    store?: { kind?: string; key?: string; title?: string; by?: string };
     choice?: { kind?: string; platform?: string; steam_appid?: number; achievements?: string };
     proposal?: {
         title?: string;
         platform?: string;
+        store_kind?: string;
+        store_key?: string;
+        store_title?: string;
+        store_by?: string;
         steam_appid?: number;
         steam_name?: string;
         steam_kind?: string;
@@ -241,11 +246,29 @@ export function statusLabel(row: SetupRowLike): string {
     }[ask];
 }
 
+const STORE_LABELS: Record<string, string> = {
+    xbox: 'Xbox',
+    epic: 'Epic Games',
+    gog: 'GOG',
+    ubisoft: 'Ubisoft Connect',
+    ea: 'EA app',
+    battlenet: 'Battle.net',
+    rockstar: 'Rockstar Games',
+    humble: 'Humble',
+    amazon: 'Amazon Games',
+    itch: 'itch.io',
+};
+
 /** The proposal in words, one line per source: "Steam: Hollow Knight", "IGDB: Final Fight (1991)". */
 export function proposalLines(p: SetupRowLike['proposal']): string[] {
     if (!p) return [];
     const year = p.year ? ` (${p.year})` : '';
     const out: string[] = [];
+    if (p.store_kind) {
+        const label = STORE_LABELS[p.store_kind] ?? p.store_kind;
+        const by = p.store_by === 'name' ? ', matched by title' : p.store_by === 'linked' ? ', linked to this shortcut' : ', matched by shortcut on this PC';
+        out.push(`${label}: ${p.store_title ?? p.title ?? ''}${by}`);
+    }
     if (p.steam_appid !== undefined) out.push(`Steam: ${p.steam_name ?? p.steam_appid}${p.steam_kind === 'edition' ? ' (an edition)' : ''}`);
     if (p.igdb_id !== undefined) out.push(`IGDB: ${p.igdb_name ?? p.igdb_id}${year}`);
     else if (p.ss_id !== undefined) out.push(`ScreenScraper: ${p.ss_name ?? p.ss_id}${year}`);
@@ -406,7 +429,7 @@ export function certaintyOf(row: SetupRowLike): Certainty {
             return { level: 'confirmed', reasons: ['Achievements missing'] };
         case 'link': {
             if (row.status === 'conflict') {
-                return { level: 'conflict', reasons: ['Platform signals disagree on the platform, so nothing was looked up'] };
+                return { level: 'conflict', reasons: ['Platform signals disagree, and nothing was found by title alone'] };
             }
             const reasons = ['Nothing found to propose'];
             if (issues.length > 0) reasons.push('A source did not answer: try again');
@@ -419,6 +442,10 @@ export function certaintyOf(row: SetupRowLike): Certainty {
     if (!p) return { level: 'none', reasons: ['Nothing found to propose'] };
     if (p.ra_game_id !== undefined && p.ra_by === 'hash') {
         return { level: 'verified', reasons: ['RetroAchievements matched the ROM by its hash'] };
+    }
+    if (p.store_kind && p.store_by && p.store_by !== 'name') {
+        const label = STORE_LABELS[p.store_kind] ?? p.store_kind;
+        return { level: 'verified', reasons: [`Matched to ${label} by the shortcut on this PC`] };
     }
     const named = p.steam_appid !== undefined ? p.steam_name : p.igdb_id !== undefined ? p.igdb_name : p.ss_id !== undefined ? p.ss_name : undefined;
     const found = named ?? p.title ?? '';
@@ -441,6 +468,8 @@ export function certaintyOf(row: SetupRowLike): Certainty {
             cap('medium');
             reasons.push('An edition of the game, not the same title');
         }
+    } else if (p.store_kind) {
+        reasons.push(`Matched to ${STORE_LABELS[p.store_kind] ?? p.store_kind} by title`);
     } else if (listOf(row.signals).some((s) => s.startsWith('released on'))) {
         cap('medium');
         reasons.push("The platform was guessed from the source's release list");

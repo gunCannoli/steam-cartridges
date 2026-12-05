@@ -353,6 +353,10 @@ function M.search_jeu(appid, title, system_id)
   local cleaned = clean_unicode_spaces(title)
   if cleaned ~= title then add_query(cleaned) end
   add_query(cleaned:match("^(.-)%s+[%-:]%s") or cleaned:match("^(.-):"))
+  -- Last, the title as written (lower case, its apostrophe kept): ScreenScraper found Demon's Souls (PS3) only as
+  -- "demon's souls", not "demon s souls" nor "demons souls" (live, 2026-12-05).
+  local raw = cleaned:lower():gsub("\226\128\153", "'"):gsub("^%s+", ""):gsub("%s+$", "")
+  if raw ~= "" and not seen[raw] then seen[raw] = true; queries[#queries + 1] = raw end
 
   trace.queries = {}
   local game, score, games

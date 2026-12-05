@@ -2,7 +2,7 @@
 // AppOverview hooks that let a shortcut show them. Moved from features/game-info/game-info-patch.ts.
 import { afterPatch } from "@steambrew/client";
 import { logger } from "../../logger";
-import { steamRequire } from "../../steam/modules";
+import { resolveClass } from "../../steam/modules";
 import { createPatchedOverview } from "../../steam/overview-proxy";
 import { isShortcutAppId, toUnsigned } from "../../kernel/appid";
 import { deps } from "./deps";
@@ -537,41 +537,11 @@ export function patchGameInfoComponent(): boolean {
     if (hasPatchedGameInfo) return true;
 
     try {
-        const req = steamRequire() as ((id: string) => any) & { m: Record<string, unknown> } | undefined;
-        if (!req?.m) {
-            logger.warn(
-                "Webpack require unavailable; Game Info patch deferred.",
-            );
-            return false;
-        }
-
-        let targetG: any = undefined;
-
-        for (const id of Object.keys(req.m)) {
-            let mod: any;
-            try {
-                mod = req(id);
-            } catch {
-                continue;
-            }
-            if (!mod || typeof mod !== "object") continue;
-
-            for (const key of Object.keys(mod)) {
-                const exp = mod[key];
-                if (typeof exp === "function" && exp.prototype) {
-                    const proto = exp.prototype;
-                    if (
-                        !targetG &&
-                        typeof proto.onCollapseStarted === "function" &&
-                        typeof proto.onCollapseComplete === "function" &&
-                        typeof proto.setBoxHeight === "function"
-                    ) {
-                        targetG = exp;
-                    }
-                }
-            }
-            if (targetG) break;
-        }
+        const targetG: any = resolveClass("Game Info container", [
+            "onCollapseStarted",
+            "onCollapseComplete",
+            "setBoxHeight",
+        ]);
 
         if (!targetG) {
             logger.warn(

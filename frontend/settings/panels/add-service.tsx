@@ -6,16 +6,44 @@ import { useSetting } from "../settings";
 import { usePanelContext, type AccountCheck } from "../context";
 import { ActionRow, Blocks, BUTTON_STYLE, CredentialsNote, FullWidthRows, TextRows, WindowFrame } from "../components";
 import { backend } from "../../ports/backend";
+import { openExophaseDialog, openGogDialog, openUbisoftDialog, openXboxDialog } from "../../third-party/dialogs";
+import { exophaseConnected, storeSignedIn } from "../../third-party/live-unlocks";
+import { storesChanged } from "../../third-party/push";
+import { gogSignIn } from "../../third-party/store-login";
+import { LOCAL_STORE_FLAGS, type LocalStoreId } from "../../third-party/settings/current";
 
 /** The popup's share of the screen. */
 export const ADD_SERVICE_SCALE = 0.3;
 
-export type AddableId = "steam_store" | "screenscraper" | "igdb" | "steamgriddb" | "retroachievements" | "console_emulators" | "native_ports";
+export type AddableId =
+    | "steam_store"
+    | "screenscraper"
+    | "igdb"
+    | "steamgriddb"
+    | "retroachievements"
+    | "console_emulators"
+    | "native_ports"
+    | "exophase"
+    | "xbox"
+    | "gog"
+    | "ubisoft"
+    | GameSourceId;
+
+/** A store's game source: the six no-sign-in stores keep their store id; Xbox, GOG and Ubisoft need their own, because
+ *  their store id is the sign-in under Achievements (ADR-0127). */
+export type GameSourceId = Exclude<LocalStoreId, "xbox" | "gog" | "ubisoft"> | "xbox_games" | "gog_games" | "ubisoft_games";
 
 export interface Addable {
     id: AddableId;
     label: string;
 }
+
+/** A store's game source (no sign-in): it gives each installed game's name and how to launch it; Library Setup finds the
+ *  rest. `more`: what else the store gives (Game Info, achievements). */
+function localStore(launcher: string, more: string): string {
+    return `Adds the games ${launcher} installed on this PC to your library, each with its name and ready to launch. Library Setup then fills in Game Info and artwork from your other sources${more}. No sign-in needed.`;
+}
+const SIGN_IN_OR_EXOPHASE = "; achievements: sign in under Achievements, or add Exophase";
 
 /** What each service brings, shown under the dropdown. The Steam mirror needs no key, so it is the first of the list. */
 export const DESCRIPTIONS: Record<AddableId, string> = {
@@ -25,8 +53,39 @@ export const DESCRIPTIONS: Record<AddableId, string> = {
     steamgriddb: "Fills empty artwork slots of games with no Steam match; art you set is never replaced. Get a free key in your SteamGridDB profile preferences.",
     retroachievements: "Your RetroAchievements unlocks. Sign in with your username and Web API key.",
     native_ports: "Native PC ports that write their own trophy files: Bloodborne PC and Dusklight. Nothing to set up.",
-    console_emulators: "Reads PS3 / PS4 trophies (RPCS3, shadPS4, Bloodborne PC) and DuckStation, PCSX2, Dolphin, PPSSPP and RPCS3 logs.",
+    console_emulators: "Reads PS3, PS4, Vita and Xbox 360 trophies (RPCS3, shadPS4, Vita3K, Xenia), and live unlocks from RetroArch, DuckStation, PCSX2, Dolphin, PPSSPP and RPCS3 logs.",
+    exophase: "Achievements from your public Exophase profile, no sign-in: EA, Battle.net, Xbox, GOG and Ubisoft (where a store sign-in is not added or has none). Only your username.",
+    xbox: "Sign in with your Microsoft account for Xbox app achievements and live unlocks while you play. Your games come from the Xbox game source.",
+    gog: "Sign in to GOG for GOG Galaxy achievements (names, icons, rarity and unlocks). Your games come from the GOG game source.",
+    ubisoft: "Sign in to Ubisoft Connect for Ubisoft achievements. Your games come from the Ubisoft Connect game source.",
+    xbox_games: localStore("the Xbox app", "; the Microsoft Store gives Game Info and artwork too" + SIGN_IN_OR_EXOPHASE),
+    gog_games: localStore("GOG Galaxy", SIGN_IN_OR_EXOPHASE),
+    ubisoft_games: localStore("Ubisoft Connect", SIGN_IN_OR_EXOPHASE),
+    battlenet: localStore("Battle.net", "; achievements come through Exophase"),
+    ea: localStore("the EA app", "; achievements come through Exophase"),
+    humble: localStore("the Humble App", ""),
+    amazon: localStore("Amazon Games", ""),
+    itch: localStore("the itch app", ""),
+    rockstar: localStore("the Rockstar Games Launcher", ""),
 };
+
+/** The stores' game sources, in the Game sources list (ADR-0127): adding one turns its auto-add on. */
+export const LOCAL_STORE_SOURCES: { id: GameSourceId; store: LocalStoreId; label: string }[] = [
+    { id: "xbox_games", store: "xbox", label: "Xbox" },
+    { id: "gog_games", store: "gog", label: "GOG" },
+    { id: "ubisoft_games", store: "ubisoft", label: "Ubisoft Connect" },
+    { id: "battlenet", store: "battlenet", label: "Battle.net" },
+    { id: "ea", store: "ea", label: "EA app" },
+    { id: "humble", store: "humble", label: "Humble" },
+    { id: "amazon", store: "amazon", label: "Amazon Games" },
+    { id: "itch", store: "itch", label: "itch.io" },
+    { id: "rockstar", store: "rockstar", label: "Rockstar Games Launcher" },
+];
+
+/** The store a game source adds games for, or undefined (not a store's game source). */
+export function storeOfSource(id: string): LocalStoreId | undefined {
+    return LOCAL_STORE_SOURCES.find((x) => x.id === id)?.store;
+}
 
 export function AddServiceWindow({ title, options, onAdded, closeModal }: { title: string; options: Addable[]; onAdded?: () => void; closeModal?: () => void }) {
     const ctx = usePanelContext();
@@ -88,6 +147,14 @@ export function AddServiceWindow({ title, options, onAdded, closeModal }: { titl
             setServices({ ...services, emulatorsEnabled: true, rpcs3Enabled: true });
             return done("Emulators added");
         }
+        const store = storeOfSource(selected);
+        if (store) {
+            const flag = LOCAL_STORE_FLAGS[store];
+            setServices({ ...services, [flag]: true });
+            // After onboarding its installed games are added now and wait in Games to set up for confirmation; during
+            // onboarding they wait for Library Setup's Games step (third-party/index.ts sourceAdded).
+            return done(`${LOCAL_STORE_SOURCES.find((x) => x.id === selected)?.label ?? selected} added`);
+        }
         if (selected === "native_ports") {
             setServices({ ...services, nativePortsEnabled: true });
             return done("Achievement Packs added");
@@ -115,6 +182,55 @@ export function AddServiceWindow({ title, options, onAdded, closeModal }: { titl
             setMsg("Checking the account...");
             const res = await ctx.accounts.check("retroachievements", "RetroAchievements", { retroachievements_user: raUser.trim(), retroachievements_api: raToken.trim() });
             return settle(res, () => setServices({ ...services, retroachievementsEnabled: true }));
+        }
+        if (selected === "exophase") {
+            setSaving(false);
+            setMsg("");
+            openExophaseDialog(() => {
+                exophaseConnected();
+                storesChanged();
+                done("Exophase connected");
+            });
+            return;
+        }
+        if (selected === "xbox") {
+            setSaving(false);
+            setMsg("");
+            openXboxDialog(() => {
+                storesChanged();
+                done("Xbox signed in");
+            });
+            return;
+        }
+        if (selected === "gog") {
+            setMsg("A GOG sign-in window is open...");
+            const r = await gogSignIn();
+            if (r.fallback) {
+                setSaving(false);
+                setMsg("");
+                openGogDialog(() => {
+                    storeSignedIn("gog");
+                    storesChanged();
+                    done("GOG signed in");
+                });
+                return;
+            }
+            if (r.ok) {
+                storeSignedIn("gog");
+                storesChanged();
+                return done("GOG signed in");
+            }
+            return fail(r.error ?? "Not signed in.");
+        }
+        if (selected === "ubisoft") {
+            setSaving(false);
+            setMsg("");
+            openUbisoftDialog(() => {
+                storeSignedIn("ubisoft");
+                storesChanged();
+                done("Ubisoft signed in");
+            });
+            return;
         }
     };
 

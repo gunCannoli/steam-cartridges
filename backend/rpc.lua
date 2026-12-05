@@ -24,22 +24,23 @@ local RPC = {}
 -- Per-session memory of the two diagnostics below (module locals, not globals: test_globals).
 local M_signed_seen, M_error_seen, M_error_count = {}, {}, 0
 
+--- json.decode on text that is not JSON can kill the Lua host even under pcall (knowledgebase: EXCEPTION_ACCESS_VIOLATION,
+--- seen again 2026-12-02 when a probe passed a bare "https://..." term): decode only an object or array.
+local function decode_object(text)
+  if type(text) ~= "string" or not text:match("^%s*[{%[]") then return nil end
+  local ok, value = pcall(json.decode, text)
+  if ok and type(value) == "table" then return value end
+  return nil
+end
+
 --- Robust payload decoder handling raw JSON, tables, and nested Millennium { payload = "..." }
 local function decode_payload(payload_json)
   if type(payload_json) == "table" then
-    if type(payload_json.payload) == "string" then
-      local ok, inner = pcall(json.decode, payload_json.payload)
-      if ok and type(inner) == "table" then return inner end
-    end
-    return payload_json
+    return decode_object(payload_json.payload) or payload_json
   end
-  local ok, req = pcall(json.decode, payload_json or "{}")
-  if not ok or type(req) ~= "table" then return {} end
-  if type(req.payload) == "string" then
-    local ok_inner, inner = pcall(json.decode, req.payload)
-    if ok_inner and type(inner) == "table" then return inner end
-  end
-  return req
+  local req = decode_object(payload_json or "{}")
+  if not req then return {} end
+  return decode_object(req.payload) or req
 end
 
 --- CEF and some Millennium builds hand an appid over as a signed int32; every store is keyed unsigned.

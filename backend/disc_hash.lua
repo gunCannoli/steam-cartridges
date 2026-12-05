@@ -249,4 +249,34 @@ function M.list_dir(path, dir_path)
   return list, reason
 end
 
+--- `len` bytes from `offset` of a file inside a disc image's ISO-9660 volume, by its path from the root
+--- ("PS3_GAME/TROPDIR/NPWR01210_00/TROPHY.TRP"), and the file's size; nil and a short reason when it is not there.
+--- Reads only the sectors asked for (an ISO-9660 file is one run of sectors), so an icon costs a few dozen sectors.
+function M.read_file(path, file_path, offset, len)
+  local disc, why = disc_image.open(path)
+  if not disc then return nil, why end
+  local ok, data, size = pcall(function()
+    local track = (disc.tracks[1] and disc.tracks[1].is_data) and disc.tracks[1] or disc.first_data
+    if not track then return nil, "no_data_track" end
+    local lba, fsize = find_file(track, (tostring(file_path):gsub("/", "\\")))
+    if not lba then return nil, "no_file" end
+    offset = math.max(0, math.floor(tonumber(offset) or 0))
+    len = math.floor(tonumber(len) or fsize)
+    if offset >= fsize or len <= 0 then return "", fsize end
+    if offset + len > fsize then len = fsize - offset end
+    local skip = offset % 2048
+    local sector, need, parts, got = lba + math.floor(offset / 2048), skip + len, {}, 0
+    while got < need do
+      local d = track.read(sector)
+      if not d then return nil, "read_error" end
+      parts[#parts + 1] = d
+      got, sector = got + #d, sector + 1
+    end
+    return sub(table.concat(parts), skip + 1, skip + len), fsize
+  end)
+  disc.close()
+  if not ok then return nil, "disc_error: " .. tostring(data):gsub("^.-:%d+: ", "") end
+  return data, size
+end
+
 return M

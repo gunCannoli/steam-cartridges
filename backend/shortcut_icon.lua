@@ -88,7 +88,9 @@ function M.save(appid, url, base64)
   local n = tonumber(appid)
   if not n or n < SHORTCUT_MIN then return nil, "not a shortcut" end
   local kind = M.host_kind(url)
-  if not kind then return nil, "url not allowed" end
+  -- A download is limited to Steam's and SteamGridDB's hosts. Bytes the frontend already holds (a store's own icon an extension
+  -- pushed, the Xbox 256 px one) need no download; M.sniff below still refuses anything that is not a PNG, JPEG or ICO.
+  if not kind and not base64 then return nil, "url not allowed" end
   -- Millennium's Lua http.get cuts a binary body at its first NUL byte, so the frontend fetches the
   -- image and hands it over as base64; the download stays as the fallback for a caller without one.
   local body = base64 and M.decode_base64(base64) or download(url, kind)

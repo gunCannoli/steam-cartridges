@@ -49,8 +49,10 @@ local function not_image_name(key) return "not-image " .. key end
 
 local function shortcut_info(appid)
   if M.deps.shortcut_info then return M.deps.shortcut_info(appid) end
-  return require("registry").shortcut(appid)
+  -- The platform too (ADR-0125 § 6), as Game Info searches with it: ScreenScraper's search needs the console.
+  return require("metadata_service").with_platform(appid, require("registry").shortcut(appid))
 end
+M._shortcut_info = shortcut_info -- tests
 
 local function igdb_query(q) return (M.deps.igdb_query or require("web_igdb").query)(q) end
 
@@ -104,9 +106,12 @@ end
 function M.ensure(appid, ctx)
   ctx = ctx or {}
   local route = ctx.route or {}
-  if route.bucket == "none" then return part("unsupported") end
+  -- A store game (an extension pushed its media) is served from what the store gave even outside the routing rules: that needs no
+  -- web call, and with a Steam match its Community section would otherwise show only Steam's own (often empty) user content.
+  local has_pushed = provided_items(appid) ~= nil
+  if route.bucket == "none" and not has_pushed then return part("unsupported") end
   local identity = ctx.identity
-  if identity and identity.data and identity.data.native then return part("unsupported", nil, { message = "steam" }) end
+  if identity and identity.data and identity.data.native and not has_pushed then return part("unsupported", nil, { message = "steam" }) end
   -- The page is open: its downloads stay on disk through the next prune (ADR-0051).
   if cache.days(ctx.cacheDays) > 0 then pcall(disk().touch, appid) end
 

@@ -111,6 +111,8 @@ local function answer(port, entry, stored)
   local same = type(schema) == "table" and schema.native_port == def.id
   local built = same and schema.schema_version == ports.SCHEMA_VERSION
     and schema.pack_rev == (def.pack and def.pack.revision or nil)
+    -- Its icon files gone (steamui/ cleared by a Steam update): built again, every unlock kept.
+    and not require("icon_files").lost(schema.achievements)
   local source = def.pack and "pack" or "native_port"
 
   local icons, rebuild_for_icons = nil, false
@@ -132,7 +134,11 @@ local function answer(port, entry, stored)
     local trp = def.trophy_pack(port)
     if trp then
       rebuild_for_icons = true
-      local ok, res = pcall(M.deps.icons or function(p, ids) return require("trophy_pack_icons").from_trp(p, ids) end,
+      local files = require("icon_files")
+      local put = function(id, png)
+        return files.put_png("port_" .. files.safe(def.id) .. "/" .. files.safe(id) .. ".png", png)
+      end
+      local ok, res = pcall(M.deps.icons or function(p, ids) return require("trophy_pack_icons").from_trp(p, ids, 64, put) end,
         trp, ports.trophy_ids(port))
       if ok and type(res) == "table" then
         icons = res
@@ -166,7 +172,11 @@ function M.icons_due(entry, stored)
   local schema = stored and stored.schema
   if type(entry) ~= "table" or type(schema) ~= "table" or not schema.native_port then return false end
   local port = M.port(entry) or M.pack_port(entry)
-  if not port or not port.def.pack or schema.native_port ~= port.def.id then return false end
+  if not port or schema.native_port ~= port.def.id then return false end
+  -- Built by an older shape (2: data: icons, ADR-0126 files): due once, the rebuild keeps every unlock.
+  if schema.schema_version ~= ports.SCHEMA_VERSION then return true end
+  if require("icon_files").lost(schema.achievements) then return true end
+  if not port.def.pack then return false end
   if (schema.icons or 0) >= #port.def.game.trophies then return false end
   local ok, available = pcall(packs().icon_count, port.def, port.root)
   return ok and (available or 0) > (schema.icons or 0)

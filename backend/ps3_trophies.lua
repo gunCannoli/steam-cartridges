@@ -22,6 +22,7 @@ M.deps = {
   shortcuts = nil,
   store = nil,
   list_disc_dir = nil, -- fun(image, dir) -> { { name, is_dir } } | nil, reason ; nil = disc_hash.list_dir
+  read_disc_file = nil, -- fun(image, path, offset, len) -> bytes | nil, reason ; nil = disc_hash.read_file
 }
 
 --- A disc image's trophy set id (the NPWR folder in its PS3_GAME/TROPDIR), per image path for the session: false when the
@@ -37,6 +38,10 @@ local title_noted = {}
 local set_cache = {}
 --- Raw scans done this session and their answers by path (M.raw_npcommid).
 local raw_scans, raw_cache = 0, {}
+--- Disc images whose PS3_GAME/TROPDIR/<set>/TROPHY.TRP exists, per image for the session (true / false).
+local iso_trps = {}
+--- Sets read from the game's own TROPHY.TRP, already logged (once per pack per session).
+local trp_noted = {}
 
 --- Where an RPCS3 install keeps dev_hdd0: `install/dev_hdd0`, or what its `config/vfs.yml` (older builds: `vfs.yml`)
 --- says, since RPCS3 lets the user move it (`/dev_hdd0/: D:/PS3/dev_hdd0/`, `$(EmulatorDir)` = the install, or the
@@ -74,6 +79,21 @@ end
 function M.reset_cache()
   iso_packs, iso_waiting_noted, none_noted, set_cache, title_noted = {}, {}, {}, {}, {}
   raw_scans, raw_cache = 0, {}
+  iso_trps, trp_noted = {}, {}
+end
+
+--- Whether a disc image holds its set's TROPHY.TRP (PS3_GAME/TROPDIR/<id>/TROPHY.TRP). One folder read, once per session.
+local function iso_has_trp(image, id)
+  local key = image .. "|" .. id
+  if iso_trps[key] ~= nil then return iso_trps[key] end
+  local list_dir = M.deps.list_disc_dir or require("disc_hash").list_dir
+  local ok, list = pcall(list_dir, image, "PS3_GAME/TROPDIR/" .. id)
+  local found = false
+  for _, e in ipairs(ok and type(list) == "table" and list or {}) do
+    if not e.is_dir and tostring(e.name):upper() == "TROPHY.TRP" then found = true break end
+  end
+  iso_trps[key] = found
+  return found
 end
 
 local function iso_pack(image)
@@ -153,6 +173,41 @@ local function read_u64_be(data, offset)
   return low > 0 and low or os.time()
 end
 
+--- XML text as plain text: the five named entities and numeric ones (&#39; &#x2019;), &amp; last so "&amp;lt;" stays "&lt;".
+--- Before 0.7.9 &apos; and numeric entities were left in (a live LittleBigPlanet 2 name read "Da Vinci&apos;s Hideout").
+local function utf8_char(cp)
+  if cp < 0x80 then return string.char(cp) end
+  if cp < 0x800 then return string.char(0xC0 + math.floor(cp / 64), 0x80 + cp % 64) end
+  if cp < 0x10000 then return string.char(0xE0 + math.floor(cp / 4096), 0x80 + math.floor(cp / 64) % 64, 0x80 + cp % 64) end
+  if cp < 0x110000 then
+    return string.char(0xF0 + math.floor(cp / 262144), 0x80 + math.floor(cp / 4096) % 64, 0x80 + math.floor(cp / 64) % 64, 0x80 + cp % 64)
+  end
+  return ""
+end
+function M.xml_text(s)
+  s = tostring(s or "")
+  s = s:gsub("&#[xX](%x+);", function(h) return utf8_char(tonumber(h, 16) or 0) end)
+  s = s:gsub("&#(%d+);", function(d) return utf8_char(tonumber(d) or 0) end)
+  s = s:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", "\""):gsub("&apos;", "'"):gsub("&amp;", "&")
+  return s
+end
+
+--- A stored set's names and descriptions with entities an older version left in, decoded in place. Returns true when
+--- something changed (the caller saves).
+function M.clean_stored_text(schema)
+  local changed = false
+  for _, a in ipairs(type(schema) == "table" and type(schema.achievements) == "table" and schema.achievements or {}) do
+    for _, k in ipairs({ "name", "description" }) do
+      local v = a[k]
+      if type(v) == "string" and v:find("&[#%w]+;") then
+        local c = M.xml_text(v)
+        if c ~= v then a[k], changed = c, true end
+      end
+    end
+  end
+  return changed
+end
+
 --- Parses TROPCONF.SFM XML file into canonical schema achievements
 function M.parse_tropconf(xml_text, base_dir)
   if not xml_text or #xml_text == 0 then return nil, "empty xml" end
@@ -166,8 +221,22 @@ function M.parse_tropconf(xml_text, base_dir)
     base_uri = base_uri .. "/"
   end
 
-  -- Scan <trophy id="..." hidden="..." ttype="...">
-  for trophy_block in xml_text:gmatch("<trophy%s+[^>]*>.-</trophy>") do
+  -- Scan <trophy id="..." hidden="..." ttype="...">...</trophy>, and the self-closing <trophy ... /> of a real PS3 pack's
+  -- TROPCONF.SFM (ids and types only; the names are in TROP.SFM, M.parse_set).
+  local blocks, pos = {}, 1
+  while true do
+    local s, e, attrs, slash = xml_text:find("<trophy%s+([^>]-)(/?)>", pos)
+    if not s then break end
+    if slash == "/" then
+      blocks[#blocks + 1] = "<trophy " .. attrs .. ">"
+      pos = e + 1
+    else
+      local ce = select(2, xml_text:find("</trophy>", e + 1, true))
+      blocks[#blocks + 1] = xml_text:sub(s, ce or e)
+      pos = (ce or e) + 1
+    end
+  end
+  for _, trophy_block in ipairs(blocks) do
     local id = trophy_block:match('id="([^"]+)"')
     local hidden = trophy_block:match('hidden="([^"]+)"') == "yes"
     local ttype = (trophy_block:match('ttype="([^"]+)"') or "B"):upper()
@@ -175,8 +244,8 @@ function M.parse_tropconf(xml_text, base_dir)
     local detail = trophy_block:match("<detail>(.-)</detail>") or ""
 
     -- Clean XML entities
-    name = name:gsub("&amp;", "&"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
-    detail = detail:gsub("&amp;", "&"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
+    name = M.xml_text(name)
+    detail = M.xml_text(detail)
 
     local metrics = TROPHY_METRICS[ttype] or TROPHY_METRICS.B
     local icon_path = #base_uri > 0 and (base_uri .. "TROP" .. tostring(id) .. ".PNG") or ""
@@ -197,11 +266,70 @@ function M.parse_tropconf(xml_text, base_dir)
     end
   end
 
+  local title_name = xml_text:match("<title%-name>%s*(.-)%s*</title%-name>")
   return {
     title_id = npcommid,
+    -- The set's own title (TROPCONF.SFM <title-name>): a provider matches it better than a shortcut name the user typed.
+    title_name = title_name and M.xml_text(title_name) or nil,
     total = #achievements,
     achievements = achievements,
   }
+end
+
+--- PS3 / Vita system language numbers (CellSysutilLang, SCE_SYSTEM_PARAM_LANG: the same list), by the name RPCS3's
+--- config.yml writes (`System:` / `Language: English (US)`). Vita3K (`sys-lang`) and shadPS4 (`consoleLanguage`) store
+--- the number itself.
+M.LANGUAGES = {
+  ["japanese"] = 0, ["english (us)"] = 1, ["english"] = 1, ["french"] = 2, ["spanish"] = 3, ["german"] = 4,
+  ["italian"] = 5, ["dutch"] = 6, ["portuguese (portugal)"] = 7, ["portuguese"] = 7, ["russian"] = 8, ["korean"] = 9,
+  ["chinese (traditional)"] = 10, ["chinese (simplified)"] = 11, ["finnish"] = 12, ["swedish"] = 13, ["danish"] = 14,
+  ["norwegian"] = 15, ["polish"] = 16, ["portuguese (brazil)"] = 17, ["english (uk)"] = 18, ["turkish"] = 19,
+}
+
+--- The console language an RPCS3 install is set to (its config.yml), as a number, or nil (then the default names).
+function M.rpcs3_language(install)
+  for _, f in ipairs({ "/config/config.yml", "/config.yml" }) do
+    local text = file_exists(install .. f) and utils.read_file(install .. f) or nil
+    local v = type(text) == "string" and text:match("\n%s+Language:%s*([^\r\n]-)%s*[\r\n]") or nil
+    if v then return M.LANGUAGES[v:gsub("^[\"']", ""):gsub("[\"']$", ""):lower()] end
+  end
+  return nil
+end
+
+--- The names files an emulator reads, best first: the language's own (TROP_01.SFM), then the default (TROP.SFM).
+function M.names_files(lang, ext)
+  ext = ext or "SFM"
+  local out = {}
+  if type(lang) == "number" and lang >= 0 and lang <= 99 then out[1] = string.format("TROP_%02d.%s", lang, ext) end
+  out[#out + 1] = "TROP." .. ext
+  return out
+end
+
+--- A set from its TROPCONF.SFM and, when that has no names (a real PS3 or Vita pack: ids and types only), its TROP.SFM
+--- (the default language's names, details and `<title-name>`). `sfm_text` may be nil. Returns parse_tropconf's table.
+function M.parse_set(conf_text, sfm_text, base_dir)
+  local parsed, err = M.parse_tropconf(conf_text, base_dir)
+  if not parsed then return nil, err end
+  if type(sfm_text) ~= "string" or sfm_text == "" then return parsed end
+  local names = M.parse_tropconf(sfm_text, nil)
+  if not names then return parsed end
+  if parsed.total == 0 and names.total > 0 then
+    -- TROPCONF.SFM unreadable as a list: TROP.SFM carries the same ids and types.
+    local again = M.parse_tropconf(sfm_text, base_dir)
+    again.title_id = parsed.title_id ~= "NPWR_UNKNOWN" and parsed.title_id or again.title_id
+    return again
+  end
+  -- The names file wins whenever it carries names (RPCS3 installs it as TROPCONF.SFM; Vita3K reads names from it).
+  if sfm_text:find("<name>", 1, true) then
+    local by_id = {}
+    for _, a in ipairs(names.achievements) do by_id[tostring(tonumber(a.id) or a.id)] = a end
+    for _, a in ipairs(parsed.achievements) do
+      local hit = by_id[tostring(tonumber(a.id) or a.id)]
+      if hit then a.name, a.description = hit.name, hit.description end
+    end
+  end
+  parsed.title_name = names.title_name or parsed.title_name
+  return parsed
 end
 
 --- Unlocked trophies in a TROPUSR.DAT (RPCS3's format, achievement_files.lua):
@@ -258,15 +386,38 @@ function M.games_yml(install)
   return out
 end
 
---- The first NPWR... set folder name under a game folder's TROPDIR (the folder itself or its PS3_GAME), or nil.
+--- The first NPWR... set folder name under a game folder's TROPDIR (the folder itself or its PS3_GAME), or nil; second,
+--- that set's TROPHY.TRP when the folder has one (the list before RPCS3 installs the set).
 local function tropdir_id(game_dir)
   for _, d in ipairs({ game_dir .. "/TROPDIR", game_dir .. "/PS3_GAME/TROPDIR" }) do
     for _, e in ipairs(list_entries(d)) do
       local n = tostring(type(e) == "table" and (e.name or e.path) or e):gsub("\\", "/"):match("([^/]+)$") or ""
-      if n:match("^NPWR%d+_%d+$") then return n end
+      if n:match("^NPWR%d+_%d+$") then
+        local trp = d .. "/" .. n .. "/TROPHY.TRP"
+        return n, file_exists(trp) and trp or nil
+      end
     end
   end
   return nil
+end
+
+--- Whether a game folder's PARAM.SFO (PS3_GAME/PARAM.SFO, or the folder's own) carries `serial` as its TITLE_ID: RPCS3
+--- boots `%RPCS3_GAMEID%:<serial>` by that id, and games.yml may list the folder under another serial (a regional copy).
+local function sfo_has_serial(game_dir, serial)
+  -- games.yml may list a disc image itself: its PARAM.SFO is read from inside it.
+  if game_dir:lower():match("%.iso$") then
+    if not file_exists(game_dir) then return false end
+    local read = M.deps.read_disc_file or require("disc_hash").read_file
+    local ok, data = pcall(read, game_dir, "PS3_GAME/PARAM.SFO")
+    return ok and type(data) == "string" and #data < 64 * 1024 and data:find(serial, 1, true) ~= nil
+  end
+  for _, f in ipairs({ game_dir .. "/PS3_GAME/PARAM.SFO", game_dir .. "/PARAM.SFO" }) do
+    if file_exists(f) then
+      local data = utils.read_file(f)
+      if type(data) == "string" and #data < 64 * 1024 and data:find(serial, 1, true) then return true end
+    end
+  end
+  return false
 end
 
 --- Every trophy set installed under RPCS3's user trophy folders: { id, title, dir, unlocked }. The title comes from the
@@ -285,6 +436,11 @@ function M.installed_sets(user_roots)
           local text = file_exists(dir .. "/TROPCONF.SFM") and utils.read_file(dir .. "/TROPCONF.SFM") or nil
           if type(text) == "string" then
             local title = text:match("<title%-name>%s*(.-)%s*</title%-name>")
+            -- A real set keeps its title in TROP.SFM only.
+            if not title and file_exists(dir .. "/TROP.SFM") then
+              title = (utils.read_file(dir .. "/TROP.SFM") or ""):match("<title%-name>%s*(.-)%s*</title%-name>")
+            end
+            title = title and M.xml_text(title) or nil
             local unlocked = 0
             local dat = file_exists(dir .. "/TROPUSR.DAT") and utils.read_file(dir .. "/TROPUSR.DAT") or nil
             if dat then
@@ -318,6 +474,8 @@ function M.find_trophy_dir(cmd, launch_options, hint)
 
   local schema_dir = nil
   local pack_id = nil
+  -- The game's own trophy pack (TROPDIR/<set>/TROPHY.TRP in a game folder): the list before RPCS3 installs the set.
+  local trp_file = nil
   -- Only an RPCS3 command reads disc images or matches by title: rpcs3 named, or a PS3 game's files. Without this every
   -- shortcut with an .iso was opened as a PS3 image (a GameCube one logged "RPCS3: disc image read"), and a PC game
   -- named like a PS3 set could have taken its trophies.
@@ -360,6 +518,7 @@ function M.find_trophy_dir(cmd, launch_options, hint)
               pack_id = name
               break
             end
+            if not trp_file and file_exists(child_path .. "/TROPHY.TRP") then trp_file = child_path .. "/TROPHY.TRP" end
           end
         end
         if schema_dir then break end
@@ -391,6 +550,7 @@ function M.find_trophy_dir(cmd, launch_options, hint)
   -- the set id from that game's TROPDIR, in the command's folder or RPCS3's dev_hdd0/game (PlayniteAchievements'
   -- Rpcs3SerialNpwrBridge).
   local serial_via
+  local yml_iso -- a disc image games.yml names for the serial
   if rpcs3_cmd and not schema_dir and not pack_id then
     local installs = {}
     for _, p in ipairs(candidates) do
@@ -416,15 +576,34 @@ function M.find_trophy_dir(cmd, launch_options, hint)
       for _, inst in ipairs(installs) do
         for _, d in ipairs(M.dev_hdd0_dirs(inst)) do dirs[#dirs + 1] = d .. "/game/" .. sr end
       end
+      -- games.yml listing the game under another serial: the folder whose PARAM.SFO carries this one.
+      if not yml_paths[sr] then
+        for other, path in pairs(yml_paths) do
+          if other ~= sr and sfo_has_serial(path, sr) then dirs[#dirs + 1] = path serial_via = "param.sfo" break end
+        end
+      end
       for _, d in ipairs(dirs) do
-        local id = tropdir_id(d)
-        if id then pack_id, serial_via = id, "serial" break end
+        local id, trp
+        if d:lower():match("%.iso$") then
+          -- games.yml listing the disc image itself: the set id from inside it (its TROPHY.TRP, below).
+          if file_exists(d) then
+            id = iso_pack(d)
+            if id then yml_iso = d end
+          end
+        else
+          id, trp = tropdir_id(d)
+        end
+        if id then
+          pack_id, serial_via = id, serial_via or "serial"
+          trp_file = trp_file or trp
+          break
+        end
       end
       if pack_id then break end
     end
   end
 
-  local iso_image, raw_why
+  local iso_image, raw_why = yml_iso, nil
   if rpcs3_cmd and not schema_dir and not pack_id then
     for _, p in ipairs(candidates) do
       if p:lower():match("%.iso$") and file_exists(p) then
@@ -522,6 +701,38 @@ function M.find_trophy_dir(cmd, launch_options, hint)
     end
   end
 
+  -- Not installed by RPCS3 yet, but the game's own TROPHY.TRP is there (a game folder's TROPDIR, or inside the .iso): the
+  -- list and icons come from it (all locked); the unlocks file RPCS3 will write is where the observer looks.
+  -- Sparks, 0.7.8-beta: a game added to Steam showed no list until RPCS3 had booted it once.
+  if not schema_dir and pack_id then
+    local trp
+    if trp_file then
+      trp = { kind = "range", path = trp_file }
+    elseif iso_image and iso_has_trp(iso_image, pack_id) then
+      trp = { kind = "disc", image = iso_image, path = "PS3_GAME/TROPDIR/" .. pack_id .. "/TROPHY.TRP" }
+    end
+    if trp then
+      for _, c in ipairs(candidates) do
+        local base = c:match("([^/]+)$") or c
+        if base:lower():find("rpcs3", 1, true) then
+          trp.lang = M.rpcs3_language(c:match("^(.*)/[^/]+$") or c)
+          if trp.lang then break end
+        end
+      end
+      if not trp_noted[pack_id] then
+        trp_noted[pack_id] = true
+        logger:info(string.format("RPCS3: trophy set %s read from the game's own TROPHY.TRP (%s): RPCS3 has not installed it "
+          .. "yet, so the list shows locked until the game's first boot", pack_id, trp.kind == "disc" and "disc image" or "game folder"))
+      end
+      local unlocks_path = #user_roots > 0 and (user_roots[1] .. "/" .. pack_id .. "/TROPUSR.DAT") or nil
+      local res = { schema_dir = nil, trp = trp, unlocks_path = unlocks_path, pack_id = pack_id }
+      return setmetatable(res, {
+        __tostring = function() return "" end,
+        __concat = function(a, b) return tostring(a) .. tostring(b) end,
+      })
+    end
+  end
+
   if not schema_dir then
     if iso_image and not iso_waiting_noted[iso_image] then
       iso_waiting_noted[iso_image] = true
@@ -589,6 +800,48 @@ function M.find_trophy_dir(cmd, launch_options, hint)
   return res
 end
 
+--- A trophy pack's bytes reader for find_trophy_dir's `trp` ({ kind = "range", path } | { kind = "disc", image, path }).
+local function trp_reader(trp)
+  if trp.kind == "disc" then
+    local read = M.deps.read_disc_file or require("disc_hash").read_file
+    return function(offset, len) return (read(trp.image, trp.path, offset, len)) end
+  end
+  return require("trophy_pack_icons").file_reader(trp.path)
+end
+
+--- The list in a PS3 game's own TROPHY.TRP (PlayniteAchievements' TrpArchiveReader reads the same entries): parse_tropconf
+--- of its TROPCONF.SFM (plain XML on PS3), names from TROP.SFM when TROPCONF.SFM has none, and each TROP###.PNG named as
+--- a pending icon (emu_icons). Returns parse_tropconf's table plus `icon_src`, or nil and why.
+function M.read_trp_set(trp)
+  local read_at = trp_reader(trp)
+  local index, err = require("trophy_pack_icons").trp_index(read_at)
+  if not index then return nil, err end
+  local conf = index["TROPCONF.SFM"]
+  if not conf then return nil, "no TROPCONF.SFM in the pack" end
+  local text = read_at(conf.offset, conf.size)
+  if type(text) ~= "string" or text == "" then return nil, "TROPCONF.SFM unreadable" end
+  -- Names and title: TROPCONF.SFM carries them in some packs; a real PS3 pack keeps them in TROP.SFM only.
+  local sfm
+  for _, name in ipairs(M.names_files(trp.lang)) do
+    if index[name] then sfm = read_at(index[name].offset, index[name].size) break end
+  end
+  local parsed, perr = M.parse_set(text, sfm, nil)
+  if not parsed then return nil, perr end
+  if parsed.total == 0 then return nil, "no trophy in the pack" end
+  local icon_src = {}
+  for _, a in ipairs(parsed.achievements) do
+    local e = index[string.format("TROP%03d.PNG", tonumber(a.id) or -1)]
+    if e then
+      icon_src[tostring(a.id)] = trp.kind == "disc"
+        and { kind = "disc", image = trp.image, path = trp.path, offset = e.offset, size = e.size }
+        or { kind = "range", path = trp.path, offset = e.offset, size = e.size }
+    end
+    a.icon, a.icon_locked = "", ""
+  end
+  parsed.icon_src = next(icon_src) ~= nil and icon_src or nil
+  return parsed
+end
+
 --- Main entry point for RPCS3 shortcuts
 function M.get_or_fetch(shortcut_appid)
   local s_appid = tonumber(shortcut_appid) or 0
@@ -600,8 +853,14 @@ function M.get_or_fetch(shortcut_appid)
 
   -- 1. Check existing state in achievements.json
   local st = store_mod.get_state(s_appid)
-  if st and st.schema and st.schema.ps3_title_id then
-    return st
+  -- A set stored with data: icons and no sources (0.7.8-0.8.0) is rebuilt once from the game's files (ADR-0125: files).
+  if st and st.schema and st.schema.ps3_title_id and not require("emu_icons").needs_rebuild(st.schema) then
+    -- A stored set whose icons are still file:/// (before 0.7.9) or not all converted yet: the next batch. Names an older
+    -- version stored with entities in them are decoded once.
+    if M.clean_stored_text(st.schema) and not require("emu_icons").due(st.schema) then
+      store_mod.save_schema_and_sync(s_appid, st.schema_appid, st.schema, st.unlocks or {}, st.source)
+    end
+    return require("emu_icons").refresh_stored(store_mod, s_appid, st, "RPCS3")
   end
 
   -- 2. Resolve shortcut
@@ -634,15 +893,23 @@ function M.get_or_fetch(shortcut_appid)
   local schema_dir = type(trop) == "table" and trop.schema_dir or trop
   local unlocks_path = type(trop) == "table" and trop.unlocks_path or (trop .. "/TROPUSR.DAT")
 
-  -- 4. Parse TROPCONF.SFM
-  local sfm_path = schema_dir .. "/TROPCONF.SFM"
-  local sfm_text = utils.read_file(sfm_path)
-  if not sfm_text then
-    return nil, "cannot read TROPCONF.SFM"
+  -- 4. Parse TROPCONF.SFM: RPCS3's installed copy, or the game's own TROPHY.TRP before the first boot
+  local parsed_schema, err
+  if type(trop) == "table" and trop.trp then
+    parsed_schema, err = M.read_trp_set(trop.trp)
+    if not parsed_schema then
+      logger:info(string.format("RPCS3: the game's TROPHY.TRP could not be read (%s)", tostring(err)))
+      return nil, err
+    end
+  else
+    local sfm_text = utils.read_file(schema_dir .. "/TROPCONF.SFM")
+    if not sfm_text then
+      return nil, "cannot read TROPCONF.SFM"
+    end
+    local names_text = file_exists(schema_dir .. "/TROP.SFM") and utils.read_file(schema_dir .. "/TROP.SFM") or nil
+    parsed_schema, err = M.parse_set(sfm_text, names_text, schema_dir)
+    if not parsed_schema then return nil, err end
   end
-
-  local parsed_schema, err = M.parse_tropconf(sfm_text, schema_dir)
-  if not parsed_schema then return nil, err end
 
   -- 5. Parse TROPUSR.DAT (may be absent if no trophies earned yet)
   local usr_data = (unlocks_path and file_exists(unlocks_path)) and utils.read_file(unlocks_path) or nil
@@ -655,14 +922,24 @@ function M.get_or_fetch(shortcut_appid)
     ps3_title_id = parsed_schema.title_id,
     native_appid = 0,
     title = sc.name or sc.appname or parsed_schema.title_id,
+    set_title = parsed_schema.title_name,
     total = parsed_schema.total,
     fetched_at = os.time(),
     achievements = parsed_schema.achievements,
+    icon_src = parsed_schema.icon_src,
+    from_trp = (type(trop) == "table" and trop.trp ~= nil) or nil,
   }
 
-  -- 6. Save in achievements_store (atomic sync)
+  -- 6. Save in achievements_store (atomic sync). Icons as data: URLs (Steam refuses file:///), the stored set's
+  -- converted icons and provider rarity kept, unlocks already stored for this set kept.
   local schema_key = "ps3_" .. tostring(parsed_schema.title_id)
+  local old = st and st.schema_appid == schema_key and st.schema or nil
+  if old then
+    for id, info in pairs(st.unlocks or {}) do if unlocks[id] == nil then unlocks[id] = info end end
+  end
+  local icons = require("emu_icons").describe(require("emu_icons").apply(schema, old))
   store_mod.save_schema_and_sync(s_appid, schema_key, schema, unlocks, "rpcs3")
+  if icons then logger:info(string.format("RPCS3: set %s for shortcut %d: %s", schema.ps3_title_id, s_appid, icons)) end
 
   local final_state = store_mod.get_state(s_appid) or {}
   final_state.schema = schema

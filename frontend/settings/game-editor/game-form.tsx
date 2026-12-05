@@ -1,7 +1,7 @@
 // One game's editing view, shared by the Game Data editor window (modal.tsx, the chosen game on the right) and a game's
 // Properties > Cartridge page (CartridgeBody, surfaces/properties; ADR-0080): the header card (what is missing, Fetch now,
-// Ignore issues), the details form, controller support, players, achievements and the Steam, IGDB and ScreenScraper
-// links. Reads the app only through usePanelContext(); nothing here writes to Steam.
+// Ignore issues), the details form, controller support, players, the game data source and achievements cards.
+// Reads the app only through usePanelContext(); nothing here writes to Steam.
 import { useEffect, useRef, useState } from "react";
 import { Field } from "@steambrew/client";
 import { setSetting, useSetting } from "../settings";
@@ -10,9 +10,7 @@ import { usePanelContext, type EditorSnapshot } from "../context";
 import { diff, draftOf, validate, type MetadataDraft } from "../../domain/metadata-edit";
 import { ISSUE_LABELS } from "../../domain/game-issues";
 import { ControllerCard, DetailsCard, PlayersCard } from "./metadata-form";
-import { SteamLink } from "./steam-link";
-import { IgdbLink } from "./igdb-link";
-import { ScreenscraperLink } from "./screenscraper-link";
+import { SourceCard } from "./source-card";
 import { AchievementsCard } from "./achievements-card";
 import { PlaytimeCard } from "./playtime-card";
 import { useLibraryIssues, type LibraryIssues } from "./library-issues";
@@ -42,6 +40,16 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
         void load(appid).catch((e) => setMessage({ text: String(e?.message ?? e), error: true }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [appid]);
+
+    /** After a popup closed (ADR-0122): show what was stored, as run()'s success path does. */
+    const refreshAfterLink = () => {
+        void (async () => {
+            await ctx.records.refreshAchievements?.(appid);
+            await load(appid);
+            await library.refresh();
+            onUpdated?.();
+        })().catch((e) => setMessage({ text: String(e?.message ?? e), error: true }));
+    };
 
     /** Runs one action: `progress` (with Steam's spinner) in the card `from` while it runs, then `done` or the error
      *  there; then reloads the game and the issues so the form shows what was stored. If `delayUpdate` is set (e.g. manual
@@ -188,12 +196,11 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                             busy={busy}
                             run={run}
                             status={statusFor("achievements")}
+                            onDone={refreshAfterLink}
                         />
                     );
                     const sourceLinks = [
-                        <SteamLink key="steam" snapshot={snapshot} busy={busy} run={run} status={statusFor("steam")} />,
-                        <IgdbLink key="igdb" snapshot={snapshot} busy={busy} run={run} status={statusFor("igdb")} />,
-                        <ScreenscraperLink key="screenscraper" snapshot={snapshot} busy={busy} run={run} status={statusFor("screenscraper")} />,
+                        <SourceCard key="source" snapshot={snapshot} busy={busy} run={run} status={statusFor("source")} onDone={refreshAfterLink} />,
                     ];
 
                     if (single) {

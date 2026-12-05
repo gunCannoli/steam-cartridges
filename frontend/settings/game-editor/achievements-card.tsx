@@ -1,14 +1,19 @@
-// Game Data editor: the game's achievements (ADR-0076): where they come from, a RetroAchievements link by URL or id,
-// "No achievements" (stop looking) and "Look again". Moved here from the removed Review popup. A game without
-// achievements can be given an achievement pack from a dropdown (ADR-0083); a pack that matches by itself needs no dropdown.
+/**
+ * Game Data editor: the game's achievements card (ADR-0076, ADR-0122): status line, PackLines,
+ * a dropdown (RetroAchievements, Exophase, Store game, Achievement pack, No achievements) + Set up opening LinkWizard,
+ * and Retry achievement detection / Stop using this pack when applicable.
+ */
 import { useEffect, useState } from "react";
 import { DialogButton, Dropdown, Field } from "@steambrew/client";
 import { asList } from "../../kernel/lists";
 import { backend, type AchievementPackExplain, type AchievementPackInfo } from "../../ports/backend";
-import { ActionRow, BUTTON_STYLE, ButtonRow, Card, ItemRow, TextRows } from "../components";
+import { ActionRow, ButtonRow, Card, ItemRow } from "../components";
+import { usePanelContext } from "../context";
 import type { AchievementState } from "./library-issues";
-import { tint, SUCCESS_TINT_BORDER, type RunAction } from "./styles";
+import { achievementSources } from "./link-sources";
+import { LinkWizard, WIZARD_SCALE } from "./link-wizard";
 import { Missing } from "./missing";
+import { tint, SOURCE_BUTTON_STYLE, SOURCE_ROW_STYLE, SUCCESS_TINT_BORDER, type RunAction } from "./styles";
 
 const SOURCE_NAMES: Record<string, string> = {
     retroachievements: "RetroAchievements",
@@ -21,6 +26,11 @@ const SOURCE_NAMES: Record<string, string> = {
     xenia: "Xenia",
     epic: "Epic Games",
     xbox: "Xbox",
+    exophase: "Exophase (linked by you)",
+    gog: "GOG",
+    ubisoft: "Ubisoft Connect",
+    ea: "EA app (through Exophase)",
+    battlenet: "Battle.net (through Exophase)",
 };
 
 function statusLine(state: AchievementState | undefined, waiting: boolean): string {
@@ -93,77 +103,107 @@ function PackLines({ appid, ask, marked }: { appid: number; ask: boolean; marked
     );
 }
 
-/** The packs to give a game without achievements, or one that uses a pack (to change it or go back to automatic).
- *  The list is read when the game opens, so a pack file added while Steam runs is offered. */
-function PackPicker({ appid, busy, run }: { appid: number; busy: boolean; run: RunAction }) {
-    const [packs, setPacks] = useState<AchievementPackInfo[] | null>(null);
-    const [current, setCurrent] = useState<AchievementPackExplain | null>(null);
-    const [chosen, setChosen] = useState<string>("");
+export function AchievementsCard({
+    appid,
+    state,
+    waiting,
+    missing,
+    busy,
+    run,
+    status,
+    onDone,
+}: {
+    appid: number;
+    state: AchievementState | undefined;
+    waiting: boolean;
+    missing: boolean;
+    busy: boolean;
+    run: RunAction;
+    status?: string;
+    onDone: () => void;
+}) {
+    const ctx = usePanelContext();
+    const [packs, setPacks] = useState<AchievementPackInfo[]>([]);
+    const [assignedPack, setAssignedPack] = useState(false);
+    const [chosenId, setChosenId] = useState("ra");
+    const [justLinked, setJustLinked] = useState(false);
+    const marked = state?.source === "none";
+    const found = state?.status === "ok" && state.total > 0;
+
     useEffect(() => {
         let live = true;
-        setPacks(null);
-        setCurrent(null);
+        setPacks([]);
+        setAssignedPack(false);
         Promise.all([backend.achievementPacksList(), backend.achievementPacksExplain(appid)])
             .then(([list, explain]) => {
                 if (!live) return;
-                const all = asList<AchievementPackInfo>(list.packs);
-                setPacks(all);
-                setCurrent(explain);
-                setChosen(explain.pack ?? all[0]?.id ?? "");
+                setPacks(asList<AchievementPackInfo>(list.packs));
+                setAssignedPack(Boolean(explain?.assigned));
             })
             .catch(() => {});
         return () => {
             live = false;
         };
-    }, [appid]);
-    if (!packs || packs.length === 0) return null;
-    // A pack that matched the game by itself is shown by PackLines: no dropdown, no "Use pack". One the user gave the game
-    // keeps only its way back to automatic.
-    if (current?.pack && !current.assigned) return null;
-    const options = packs.map((p) => ({
-        data: p.id,
-        label: `${p.id} (${p.count} achievement${p.count === 1 ? "" : "s"})`,
-    }));
+    }, [appid, state?.source, state?.total]);
+
+    useEffect(() => {
+        if (!justLinked) return;
+        const timer = setTimeout(() => setJustLinked(false), 5000);
+        return () => clearTimeout(timer);
+    }, [justLinked]);
+
+    const sources = achievementSources(appid, packs);
+    const chosen = sources.find((s) => s.id === chosenId) ?? sources[0]!;
+    const options = sources.map((s) => ({ data: s.id, label: s.name }));
+    const cardStyle = justLinked ? { borderColor: SUCCESS_TINT_BORDER } : tint(missing);
+
+    const handleWizardDone = () => {
+        setJustLinked(true);
+        onDone();
+    };
+
+    const openWizard = (e?: { currentTarget?: unknown }) => {
+        const from = (e?.currentTarget as Element | undefined)?.ownerDocument?.defaultView ?? undefined;
+        ctx.dialog.open(
+            <LinkWizard source={chosen} title={`Set up ${chosen.name}`} onDone={handleWizardDone} />,
+            `Set up ${chosen.name}`,
+            handleWizardDone,
+            from,
+            WIZARD_SCALE,
+        );
+    };
+
     return (
-        <>
-            {!current?.assigned && (
-                <>
+        <Card style={cardStyle}>
+            <Missing on={missing || justLinked} variant={justLinked ? "success" : "error"}>
                 <ItemRow>
-                    <Field label="Achievement pack" description="Give this game the achievements of a pack, whatever program it starts" bottomSeparator="none" />
+                    <Field label="Achievements" description={statusLine(state, waiting)} bottomSeparator="none" />
                 </ItemRow>
-                <div style={{ marginTop: -10 }}>
-                    <ItemRow>
-                        <Field childrenContainerWidth="max">
-                            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                                <div style={{ flex: 1 }}>
-                                    <Dropdown
-                                        rgOptions={options}
-                                        selectedOption={chosen}
-                                        contextMenuPositionOptions={{ bMatchWidth: true }}
-                                        onChange={(o) => setChosen(String(o.data))}
-                                    />
-                                </div>
-                                <DialogButton
-                                    disabled={busy || !chosen || (current?.assigned === true && current.pack === chosen)}
-                                    style={BUTTON_STYLE}
-                                    onClick={() =>
-                                        run(async () => {
-                                            const res = await backend.setAchievementSource(appid, "pack", chosen);
-                                            if (!res.ok) return { error: res.error ?? "Could not use this pack." };
-                                            setCurrent({ ...(current ?? {}), pack: chosen, assigned: true });
-                                            return {};
-                                        }, `Using the achievement pack ${chosen}.`, "Reading the pack...", "achievements")
-                                    }
-                                >
-                                    Use pack
-                                </DialogButton>
-                            </div>
-                        </Field>
-                    </ItemRow>
-                </div>
-                </>
-            )}
-            {current?.assigned && (
+            </Missing>
+            <PackLines
+                key={`${state?.source}:${state?.total}`}
+                appid={appid}
+                ask={!found || marked || state?.source === "pack" || state?.source === "native_port"}
+                marked={marked}
+            />
+            <ItemRow>
+                <Field childrenContainerWidth="max">
+                    <div style={SOURCE_ROW_STYLE}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                            <Dropdown
+                                rgOptions={options}
+                                selectedOption={chosen.id}
+                                contextMenuPositionOptions={{ bMatchWidth: true }}
+                                onChange={(o) => setChosenId(String(o.data))}
+                            />
+                        </div>
+                        <DialogButton disabled={busy} style={SOURCE_BUTTON_STYLE} onClick={openWizard as () => void}>
+                            Set up
+                        </DialogButton>
+                    </div>
+                </Field>
+            </ItemRow>
+            {assignedPack && (
                 <ButtonRow
                     label="Stop using this pack"
                     description="Go back to finding the game's achievements by itself"
@@ -173,88 +213,13 @@ function PackPicker({ appid, busy, run }: { appid: number; busy: boolean; run: R
                         run(async () => {
                             const res = await backend.clearAchievementSource(appid);
                             if (!res.ok) return { error: res.error ?? "Could not clear." };
-                            setCurrent({ ...current, assigned: false, pack: undefined });
+                            setAssignedPack(false);
                             return {};
                         }, "Achievement detection will run again for this game.", "Clearing...", "achievements")
                     }
                 />
             )}
-        </>
-    );
-}
-
-export function AchievementsCard({
-    appid,
-    state,
-    waiting,
-    missing,
-    busy,
-    run,
-    status,
-}: {
-    appid: number;
-    state: AchievementState | undefined;
-    waiting: boolean;
-    missing: boolean;
-    busy: boolean;
-    run: RunAction;
-    status?: string;
-}) {
-    const [ra, setRa] = useState("");
-    const [justLinked, setJustLinked] = useState(false);
-    const marked = state?.source === "none";
-    const found = state?.status === "ok" && state.total > 0;
-
-    useEffect(() => {
-        if (!justLinked) return;
-        const timer = setTimeout(() => setJustLinked(false), 5000);
-        return () => clearTimeout(timer);
-    }, [justLinked]);
-
-    const cardStyle = justLinked ? { borderColor: SUCCESS_TINT_BORDER } : tint(missing);
-
-    return (
-        <Card style={cardStyle}>
-            <Missing on={missing || justLinked} variant={justLinked ? "success" : "error"}>
-                <ItemRow>
-                    <Field label="Achievements" description={statusLine(state, waiting)} bottomSeparator="none" />
-                </ItemRow>
-            </Missing>
-            <TextRows label="RetroAchievements game" description="Its URL (retroachievements.org/game/1234) or id" value={ra} onChange={setRa} />
-            <div style={{ marginTop: -10 }}>
-                <ButtonRow
-                    label="Link RetroAchievements"
-                    description="For a ROM the automatic match got wrong"
-                    buttonLabel="Link"
-                    disabled={busy || !ra.trim()}
-                    onClick={() =>
-                        run(async () => {
-                            const target = ra.trim();
-                            const res = await backend.setAchievementSource(appid, "ra", target);
-                            if (!res.ok) return { error: res.error ?? "Could not link RetroAchievements." };
-                            setRa("");
-                            setJustLinked(true);
-                            let msg = `Linked to RetroAchievements (Game #${res.game_id ?? target}: ${res.title ?? "Unknown"}, ${res.total ?? 0} achievements).`;
-                            if (res.hash_status === "verified") {
-                                msg += " ROM hash verified.";
-                            } else if (res.hash_status === "mismatch" || res.hash_status === "unmapped") {
-                                msg += " Note: ROM hash was not recognized by RetroAchievements for this game; achievements will display, but emulator unlocking may not work.";
-                            } else if (res.hash_status === "no_rom" || res.hash_status === "hash_failed") {
-                                msg += " Note: ROM file could not be hashed.";
-                            }
-                            return { message: msg, delayUpdate: true };
-                        }, "Linked to RetroAchievements.", "Linking to RetroAchievements...", "achievements")
-                    }
-                />
-            </div>
-            <PackLines
-                key={`${state?.source}:${state?.total}`}
-                appid={appid}
-                ask={!found || marked || state?.source === "pack" || state?.source === "native_port"}
-                marked={marked}
-            />
-            {(!found || marked || state?.source === "pack") && <PackPicker appid={appid} busy={busy} run={run} />}
-            {marked ? (
+            {marked && (
                 <ButtonRow
                     label="Retry achievement detection"
                     description="Allow achievement detection for this game to run again"
@@ -266,20 +231,6 @@ export function AchievementsCard({
                             if (!res.ok) return { error: res.error ?? "Could not clear." };
                             return {};
                         }, "Achievement detection will run again for this game.", "Retrying achievement detection...", "achievements")
-                    }
-                />
-            ) : found ? null : (
-                <ButtonRow
-                    label="Ignore Achievements"
-                    description="Skips fetching achievements for this game"
-                    buttonLabel="Ignore"
-                    disabled={busy}
-                    onClick={() =>
-                        run(async () => {
-                            const res = await backend.setAchievementSource(appid, "none");
-                            if (!res.ok) return { error: res.error ?? "Could not mark it." };
-                            return {};
-                        }, "Marked as having no achievements.", "Marking...", "achievements")
                     }
                 />
             )}

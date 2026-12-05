@@ -110,6 +110,28 @@ RPC.SteamStoreSaveIcon = method("SteamStoreSaveIcon", function(data)
   return { path = path, previous = previous }
 end)
 
+--- { appid, title } -> { url } | { none = true } | { error }: SteamGridDB's icon for a shortcut whose Steam icon (and the store's own) could not
+--- be fetched. Only while the icon may still be set; a miss is remembered like the artwork's own icon lookup (negative cache).
+RPC.SteamStoreSgdbIcon = method("SteamStoreSgdbIcon", function(data)
+  local appid = need(data, "appid")
+  local ok = art().icon_eligible(appid, "steamgriddb", nil)
+  if not ok then return { error = "not eligible" } end
+  local key = require("web_config").get_api_key()
+  if not key or key == "" then return { none = true, why = "no-key" } end
+  local norm = require("steam_store_normalize").normalize(tostring(data.title or ""))
+  if norm == "" then return { none = true, why = "no-title" } end
+  local neg = "sgdb-icon:" .. norm
+  if store.is_negative(neg, os.time()) then return { none = true, why = "known-miss" } end
+  local sgdb = require("web_sgdb")
+  local found = sgdb.search_game(data.title, key)
+  local icon = found and found.id and sgdb.fetch_icon_url(found.id, key) or nil
+  if type(icon) ~= "string" or icon == "" then
+    store.set_negative(neg, os.time())
+    return { none = true, why = found and found.id and "no-icon" or "no-game" }
+  end
+  return { url = icon }
+end)
+
 --- Icon plan: remember the icon the artwork surface just set (steam_store.json applied_icon).
 --- `{ error = "no mapping" | "mapped" }` = the shortcut's match changed meanwhile (undo the write).
 RPC.SteamStoreRecordIcon = method("SteamStoreRecordIcon", function(data)

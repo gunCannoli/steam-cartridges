@@ -167,6 +167,30 @@ export function shortcutSafeApps<T extends { appid?: number }>(rgApps: readonly 
     });
 }
 
+/**
+ * A needle in a Steam module's source: plain text, or `{ literal }`, a string literal in any quote. Steam stable writes
+ * literals in double quotes ("primarylinks"); the 2026-12 beta's minifier writes them in backticks (`primarylinks`).
+ */
+export type SourceNeedle = string | { literal: string };
+
+/**
+ * The webpack factory signatures of the four redirected components (each must match exactly one module), keyed on
+ * localisation tokens (steam-debug.md § 3.2).
+ */
+export const NATIVE_SIGNATURES: [RedirectKind, SourceNeedle[]][] = [
+    ['links', [{ literal: '#AppDetails_Links_Store' }, { literal: 'primarylinks' }]],
+    ['friends', [{ literal: 'CommunityFriendsThatPlay' }, { literal: '#AppDetails_SectionTitle_Friends' }]],
+    ['community', [{ literal: '#AppDetails_SectionTitle_Community' }, 'LoadAdditionalContent']],
+    ['event', [{ literal: 'LibraryAppPartnerEventsPage unmounting' }, 'LoadAdjacentPartnerEvents']],
+];
+
+/** Does a module's source hold every needle? */
+export function sourceMatches(src: string, needles: readonly SourceNeedle[]): boolean {
+    return needles.every((n) =>
+        typeof n === 'string' ? src.includes(n) : ['"', '`', "'"].some((q) => src.includes(q + n.literal + q)),
+    );
+}
+
 /** The component source that identifies the "Mark as Private" item (its localisation token). */
 export const MARK_PRIVATE_SOURCE = 'GameAction_MarkAsPrivate_NoShortcuts';
 

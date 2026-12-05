@@ -79,9 +79,62 @@ local function linked_of(rec)
 end
 M.linked_of = linked_of
 
+--- The platform IGDB and the other sources search on: the one the user confirmed in Library Setup, else the one an
+--- emulator runs alone (RPCS3 -> ps3, shadPS4 -> ps4, Vita3K -> vita, Xenia -> xbox360). Without it, a PS3 game
+--- launched by RPCS3 was matched to its PS5 remake (Demon's Souls, 2026-12-04: no hint at all).
+function M.platform_of(appid, info)
+  local ok, choice = pcall(function() return require("choices_store").get(appid) end)
+  local platforms = require("platforms")
+  if ok and type(choice) == "table" and type(choice.platform) == "string" and platforms.BY_ID[choice.platform] then
+    return choice.platform, "confirmed"
+  end
+  if type(info) == "table" and info.exe then
+    local prog = require("steam_store_emulators").program(info.exe)
+    local list = platforms.PROGRAMS[prog]
+    if type(list) == "table" and #list == 1 then return list[1], "emulator" end
+  end
+  return nil
+end
+
+local conflict_noted = {}
+
+--- A shortcut entry with the platform every search uses (M.platform_of), as a copy; the entry itself when it has one
+--- or none is known. Shared with media_service: community content searched ScreenScraper with no platform, found
+--- nothing for an RPCS3 Demon's Souls and remembered the miss for the session (2026-12-05).
+function M.with_platform(appid, info)
+  if type(info) ~= "table" or info.platform ~= nil then return info end
+  local platform = M.platform_of(appid, info)
+  if not platform then return info end
+  local copy = {}
+  for k, v in pairs(info) do copy[k] = v end
+  copy.platform = platform
+  return copy
+end
+
 local function shortcut_info(appid)
   if M.deps.shortcut_info then return M.deps.shortcut_info(appid) end
-  return require("registry").shortcut(appid)
+  return M.with_platform(appid, require("registry").shortcut(appid))
+end
+
+--- Whether a searched record (no manual link, no user edit) is a release on another platform than the game's own
+--- (confirmed, or the only one its emulator runs): Demon's Souls on RPCS3 was stored as the PS5 remake. Such a record
+--- is searched again with the platform. A PC / Steam game is never judged (store names vary too much).
+function M.platform_conflict(appid, rec)
+  if type(rec) ~= "table" or rec.custom_override or linked_of(rec) then return false end
+  if type(rec.platforms) ~= "table" or #rec.platforms == 0 then return false end
+  local info = shortcut_info(appid)
+  local want = type(info) == "table" and info.platform or nil
+  local platforms = require("platforms")
+  local p = want and platforms.BY_ID[want]
+  if not p or platforms.STEAM_SIDE[want] then return false end
+  -- Already searched with this platform: the best IGDB had, kept (no search at every ask).
+  if rec.platform_searched == want then return false end
+  local names = { [p.id:lower()] = true, [tostring(p.name):lower()] = true }
+  for _, t in ipairs(p.tags or {}) do names[tostring(t):lower()] = true end
+  for _, n in ipairs(rec.platforms) do
+    if names[tostring(n):lower()] then return false end
+  end
+  return true
 end
 
 --- ScreenScraper `jeu` record -> our metadata (M5d). Field mapping (decided with the user):
@@ -478,7 +531,14 @@ function M.ensure(appid, ctx)
     -- Stale (M7a: 24 h, or ctx.force) records are refreshed when a source may be asked. A custom_override
     -- record never reaches here (K15), so a manual edit is never refreshed. A record its store did not write is due
     -- as soon as the copy is known (the store comes first).
-    local due = ctx.force or fresh().is_stale(appid, "metadata", { status = "ok", source = "local_db" }, now_ms())
+    local conflict = M.platform_conflict(appid, local_rec) and not conflict_noted[appid]
+    if conflict then
+      conflict_noted[appid] = true
+      note("record for " .. tostring(appid) .. " is another platform's release (" .. tostring(local_rec.platforms[1])
+        .. "): searched again with the game's platform")
+      igdb.put_cached_metadata(appid, nil)
+    end
+    local due = ctx.force or conflict or fresh().is_stale(appid, "metadata", { status = "ok", source = "local_db" }, now_ms())
       or (use_store and local_rec.store_source ~= pushed.source)
       or (steam_native and local_rec.steam_appid ~= steam_native)
       -- A store's record with gaps (no genres) is completed once, and again when an account is added (answer_signature)
@@ -527,7 +587,10 @@ function M.ensure(appid, ctx)
   end
   if not meta and ctx.allowWeb and not ctx.noNetwork then
     meta = igdb_fetch(appid, title, info)
-    if meta then source = "igdb" end
+    if meta then
+      source = "igdb"
+      meta.platform_searched = type(info) == "table" and info.platform or nil
+    end
     note("igdb for " .. tostring(appid) .. ": " .. (meta and ("matched " .. tostring(meta.matched_title) .. " (id " .. tostring(meta.igdb_id) .. ")") or "no match"))
   elseif not meta then
     note("igdb skipped for " .. tostring(appid) .. ": allowWeb=" .. tostring(ctx.allowWeb) .. " noNetwork=" .. tostring(ctx.noNetwork))

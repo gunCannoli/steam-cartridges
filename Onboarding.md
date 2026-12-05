@@ -20,10 +20,10 @@ greyed out and the plugin fetches nothing new. What it already stored keeps show
 The steps along the top of the window unlock in order: each one needs the previous one's answer. You can always go
 back, or open a later step you already reached, by clicking it.
 
-### 1. Metadata
+### 1. Game sources
 
-Pick where Game Info, artwork and media come from. Each source is a row of its own; turn on at least one to
-continue. Nothing is on by default.
+Pick where your games, their Game Info, artwork and media come from. Each source is a row of its own; turn on at least
+one Game Info source (the four below) to continue. Nothing is on by default.
 
 | Source | Gives | Needs |
 | --- | --- | --- |
@@ -32,7 +32,11 @@ continue. Nothing is on by default.
 | ScreenScraper | Game Info, screenshots and manuals; great for retro games | an account |
 | IGDB | Game Info, trailers and artwork; great for retro games | a Twitch Client ID and Secret |
 
-You can change this any time in Settings › Metadata. Saved keys and passwords stay on this computer, in the plugin's
+The stores are game sources too: **Xbox, GOG, Ubisoft Connect, EA app, Battle.net, Rockstar Games Launcher, Humble,
+Amazon Games and itch.io**. Adding one adds the games it installed on this PC to your library (name, ready to launch);
+no sign-in. Removing it stops adding games and keeps the shortcuts it made. Their achievements are step 2's.
+
+You can change this any time in Settings › Game sources. Saved keys and passwords stay on this computer, in the plugin's
 `.env` file, and are sent only to their own service; keys an earlier version encrypted are converted back automatically the first time Steam starts after the update.
 
 ### 2. Achievements
@@ -46,6 +50,10 @@ come from the **Emulators** source, and Bloodborne PC, Dusklight and every achie
 them on. The Steam Store Mirror is not an achievements source: Steam's achievements are a list a custom game cannot
 unlock, so a game matched to a Steam game asks for RetroAchievements, an achievement pack, or **No achievements**
 instead. What each source needs: [Achievements.md](Achievements.md).
+
+**Exophase** (first in the list) gives achievements for EA, Battle.net, Xbox, GOG and Ubisoft games from your public
+Exophase profile: only your username, no sign-in. Signing in to **Xbox**, **GOG** or **Ubisoft** instead reads their
+achievements from the store itself (Xbox also live while you play); a sign-in does not add games (that is step 1's).
 
 ### 3. Rules
 

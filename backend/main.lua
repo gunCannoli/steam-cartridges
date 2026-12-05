@@ -34,6 +34,7 @@ local STORE_RPC = require("steam_store_rpc")
 local ACH_RPC   = require("achievements_rpc")
 local RECORD_RPC = require("record_rpc")
 local PROVIDED_RPC = require("provided_rpc")
+local RARITY_RPC = require("rarity_rpc")
 local PACKS_RPC = require("packs_rpc")
 local SETUP_RPC = require("setup_rpc")
 local LIBRARY_RPC = require("library_rpc")
@@ -41,6 +42,7 @@ local SETTINGS_RPC = require("settings_rpc")
 local RESET_RPC = require("reset_rpc")
 local LOG_RPC = require("log_rpc")
 local PLAYTIME_RPC = require("playtime_rpc")
+local STORE_MODULES_RPC = require("store_rpc")
 
 -- Library Setup gate (ADR-0086): the plugin fetches on its own only after the user ran setup; a call the user started
 -- passes anyway (rpc.method's user_action). net knows nothing of setup; this is where the two meet.
@@ -67,6 +69,7 @@ SteamStoreRejectSuggestion = STORE_RPC.SteamStoreRejectSuggestion
 SteamStoreSearchCandidates = STORE_RPC.SteamStoreSearchCandidates
 SteamStoreRecordArtwork  = STORE_RPC.SteamStoreRecordArtwork
 SteamStoreSaveIcon       = STORE_RPC.SteamStoreSaveIcon
+SteamStoreSgdbIcon       = STORE_RPC.SteamStoreSgdbIcon
 SteamStoreRecordIcon     = STORE_RPC.SteamStoreRecordIcon
 
 -- Native Achievements subsystem (P5).
@@ -88,6 +91,8 @@ FinishPlaytimeImport = PLAYTIME_RPC.FinishPlaytimeImport
 SaveCustomMetadata  = RECORD_RPC.SaveCustomMetadata
 ClearCustomMetadata = RECORD_RPC.ClearCustomMetadata
 SetAchievementSource = RECORD_RPC.SetAchievementSource
+PreviewAchievementSource = RECORD_RPC.PreviewAchievementSource
+PreviewExophaseSource    = RECORD_RPC.PreviewExophaseSource
 ClearAchievementSource = RECORD_RPC.ClearAchievementSource
 IgdbLink       = RECORD_RPC.IgdbLink
 ScreenscraperLink   = RECORD_RPC.ScreenscraperLink
@@ -108,6 +113,9 @@ ProvideGame         = PROVIDED_RPC.ProvideGame
 ForgetProvidedGame  = PROVIDED_RPC.ForgetProvidedGame
 FetchProvidedArt    = PROVIDED_RPC.FetchProvidedArt
 ProvideAchievements = PROVIDED_RPC.ProvideAchievements
+-- Rarity for emulator trophy lists from an extension (ADR-0123, core API 1.4.0: Exophase in steam-cartridges-third-party).
+ListRaritySets       = RARITY_RPC.ListRaritySets
+SetAchievementRarity = RARITY_RPC.SetAchievementRarity
 
 -- Achievement packs (ADR-0081, ADR-0083): the Game Data editor's achievements block.
 AchievementPacksList    = PACKS_RPC.AchievementPacksList
@@ -129,6 +137,52 @@ LibraryDetect = LIBRARY_RPC.LibraryDetect
 LibraryDetectAll = LIBRARY_RPC.LibraryDetectAll
 ValidateGame  = LIBRARY_RPC.ValidateGame
 ValidateAllProposed = LIBRARY_RPC.ValidateAllProposed
+
+-- Third-party stores (merged from steam-cartridges-third-party).
+StoreInstalledGames        = STORE_MODULES_RPC.StoreInstalledGames
+StoreAccounts              = STORE_MODULES_RPC.StoreAccounts
+StoreAutoAdded             = STORE_MODULES_RPC.StoreAutoAdded
+StoreShortcutRemoved       = STORE_MODULES_RPC.StoreShortcutRemoved
+StoreHealPlan              = STORE_MODULES_RPC.StoreHealPlan
+StoreHealBackup            = STORE_MODULES_RPC.StoreHealBackup
+StoreHealState             = STORE_MODULES_RPC.StoreHealState
+StoreHealDone              = STORE_MODULES_RPC.StoreHealDone
+StoreLinkShortcut          = STORE_MODULES_RPC.StoreLinkShortcut
+StoreShortcutLink          = STORE_MODULES_RPC.StoreShortcutLink
+StoreUnlinkShortcut        = STORE_MODULES_RPC.StoreUnlinkShortcut
+StoreAddedShortcuts        = STORE_MODULES_RPC.StoreAddedShortcuts
+StoreInstallAction         = STORE_MODULES_RPC.StoreInstallAction
+StoreRockstarLaunchCheck   = STORE_MODULES_RPC.StoreRockstarLaunchCheck
+StoreGogAchievements       = STORE_MODULES_RPC.StoreGogAchievements
+StoreGogShortcuts          = STORE_MODULES_RPC.StoreGogShortcuts
+GogSignInUrl               = STORE_MODULES_RPC.GogSignInUrl
+GogSignInFinish            = STORE_MODULES_RPC.GogSignInFinish
+GogSignOut                 = STORE_MODULES_RPC.GogSignOut
+UbisoftSignIn              = STORE_MODULES_RPC.UbisoftSignIn
+UbisoftSignIn2fa           = STORE_MODULES_RPC.UbisoftSignIn2fa
+UbisoftSignOut             = STORE_MODULES_RPC.UbisoftSignOut
+StoreUbisoftAchievements   = STORE_MODULES_RPC.StoreUbisoftAchievements
+ExophaseSetUser            = STORE_MODULES_RPC.ExophaseSetUser
+ExophaseClearUser          = STORE_MODULES_RPC.ExophaseClearUser
+ExophaseRarity             = STORE_MODULES_RPC.ExophaseRarity
+StoreEaAchievements        = STORE_MODULES_RPC.StoreEaAchievements
+StoreBattlenetAchievements = STORE_MODULES_RPC.StoreBattlenetAchievements
+StoreMoreShortcuts         = STORE_MODULES_RPC.StoreMoreShortcuts
+StoreLogReport             = STORE_MODULES_RPC.StoreLogReport
+StoreLogLine               = STORE_MODULES_RPC.StoreLogLine
+StoreIconCache             = STORE_MODULES_RPC.StoreIconCache
+StoreIconCachePut          = STORE_MODULES_RPC.StoreIconCachePut
+XboxSignInStart            = STORE_MODULES_RPC.XboxSignInStart
+XboxSignInPoll             = STORE_MODULES_RPC.XboxSignInPoll
+XboxSignOut                = STORE_MODULES_RPC.XboxSignOut
+StoreEpicLaunchShortcuts   = STORE_MODULES_RPC.StoreEpicLaunchShortcuts
+StoreXboxRepairs           = STORE_MODULES_RPC.StoreXboxRepairs
+StoreXboxRunning           = STORE_MODULES_RPC.StoreXboxRunning
+StoreRunning               = STORE_MODULES_RPC.StoreRunning
+StoreLibraryCopies         = STORE_MODULES_RPC.StoreLibraryCopies
+StoreGameData              = STORE_MODULES_RPC.StoreGameData
+StoreEpicPrelaunch         = STORE_MODULES_RPC.StoreEpicPrelaunch
+StoreEpicReap              = STORE_MODULES_RPC.StoreEpicReap
 
 local function on_load()
   -- Resolve paths eagerly so a misconfigured install shows up in the log at
@@ -286,6 +340,10 @@ local function on_load()
   local ok_m2, err_m2 = pcall(migrate.run_v2)
   if not ok_m2 then
     logger:error("migration v2 failed: " .. tostring(err_m2))
+  end
+  local ok_mtp, err_mtp = pcall(function() return require("migrate_third_party").run() end)
+  if not ok_mtp then
+    logger:warn("third-party migration failed: " .. tostring(err_mtp))
   end
 
   if config.get_twitch_credentials() then

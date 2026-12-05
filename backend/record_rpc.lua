@@ -367,6 +367,20 @@ RPC.SetAchievementSource = method("SetAchievementSource", function(data)
   return ach().set_source(tonumber(appid), need(data, "source"), data.target)
 end, { user_action = true })
 
+--- { appid, target }: what a RetroAchievements link would give (title, console, total, hash_status), nothing saved (ADR-0122).
+RPC.PreviewAchievementSource = method("PreviewAchievementSource", function(data)
+  local appid = need(data, "appid")
+  if not is_shortcut(appid) then return { error = "not a shortcut" } end
+  return ach().preview_ra(tonumber(appid), data.target)
+end)
+
+--- { appid, target }: the Exophase games a title or a page address gives (ADR-0122 phase 2), nothing saved.
+RPC.PreviewExophaseSource = method("PreviewExophaseSource", function(data)
+  local appid = need(data, "appid")
+  if not is_shortcut(appid) then return { error = "not a shortcut" } end
+  return ach().preview_exophase(data.target)
+end)
+
 RPC.ClearAchievementSource = method("ClearAchievementSource", function(data)
   local appid = need(data, "appid")
   if not is_shortcut(appid) then return { error = "not a shortcut" } end

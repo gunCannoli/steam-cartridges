@@ -5,7 +5,7 @@ import { isShortcutAppId, toUnsigned } from "../../kernel/appid";
 import type { AchievementSchemaRecord, AchievementUnlockRecord } from "../../kernel/record";
 import type { SurfaceDeps } from "../../kernel/surface";
 import type { SteamAppAchievements } from "../../steam/achievement-types";
-import { buildAchievementProgress, buildAchievementQueries, buildSteamAchievements, getAchievementsAction } from "./core";
+import { buildAchievementProgress, buildAchievementQueries, buildSteamAchievements, getAchievementsAction, passFullIconUrls, SCHEMA_QUERY_KEYS } from "./core";
 import { onPinGivenUp, pinQueryData } from "../../steam/query-client";
 import { resolveSingleton } from "../../steam/modules";
 import { achievementIcon, steamIconUrl } from "../../steam/achievement-icon";
@@ -389,7 +389,7 @@ function pinAchievementQueries(rawId: number, signedId: number, achievements: St
     } else {
         for (const id of rawId === signedId ? [rawId] : [rawId, signedId]) {
             const q = buildAchievementQueries(id, steamid, achievements);
-            clients = pinQueryData(["achievements", id, "schema"], q.schema, ["achievements", id]);
+            for (const key of SCHEMA_QUERY_KEYS) clients = pinQueryData(["achievements", id, key], q.schema, ["achievements", id]);
             pinQueryData(["achievements", id, "globalpercentages"], q.percentages);
             pinQueryData(["achievements", id, "user_achievements", steamid], q.user);
         }
@@ -568,4 +568,16 @@ export function getLocalSchema(nativeAppId: number): AchievementSchemaRecord | u
 
 export function getLocalUnlocks(shortcutAppId: number): Record<string, AchievementUnlockRecord> | undefined {
     return unlocksMap.get(key(shortcutAppId));
+}
+
+/**
+ * Beta 1796257707 draws achievement icons through `window.urlStore.BuildCachedAchievementIconURL`; ours are full addresses
+ * (passFullIconUrls). Stable has no such method: nothing is wrapped and nothing is logged. One line when wrapped (sensor).
+ */
+export function passIconUrlsThroughSteam(): void {
+    try {
+        if (passFullIconUrls((window as any).urlStore)) logger.info("[achievements] urlStore.BuildCachedAchievementIconURL wrapped: full icon addresses pass through");
+    } catch (e) {
+        logger.warn("[achievements] could not wrap urlStore.BuildCachedAchievementIconURL:", e);
+    }
 }

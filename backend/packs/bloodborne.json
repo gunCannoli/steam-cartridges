@@ -3,11 +3,15 @@
   "exe": [
     "Bloodborne.exe",
     "Bloodborne Launcher.exe",
-    "Play Bloodborne.exe"
+    "Play Bloodborne.exe",
+    "bbhost.exe",
+    "bbhost"
   ],
   "files": [
     "{game}/user/trophies.log",
-    "{game}/engine/user/trophies.log"
+    "{game}/engine/user/trophies.log",
+    "%LOCALAPPDATA%/bbhost/data/trophies.txt",
+    "{game}/data/trophies.txt"
   ],
   "achievements": [
     { "name": "Bloodborne", "description": "All trophies acquired. Hats off!", "platinum": true, "rarity": 22.24 },

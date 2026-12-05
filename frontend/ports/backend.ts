@@ -206,6 +206,12 @@ export interface StoreState {
 export interface StoreCandidate {
     steam_appid: number;
     name: string;
+    /** Found by the app id or Steam link the user typed (steam_store_search.candidates). */
+    by_id?: boolean;
+    /** The app's type from Steam ("game", "dlc", "demo", ...), when looked up by id. */
+    kind?: string;
+    /** An id Steam's store has no page for (unlisted, removed, region-locked): offered, with a warning. */
+    unverified?: boolean;
 }
 
 export interface FreshContext {
@@ -432,6 +438,14 @@ export const backend = {
     ) {
         return call<{ ok?: boolean; part?: Part<AchievementSet>; new?: string[]; kept?: string[]; error?: string }>("ProvideAchievements", { appid, ...set }, opts);
     },
+    /** ADR-0123: emulator trophy lists whose rarity is still the per-grade default (a Lua empty list arrives as {}). */
+    listRaritySets(opts?: CallOptions) {
+        return call<{ ok?: boolean; sets?: unknown; total?: number; error?: string }>("ListRaritySets", {}, opts);
+    },
+    /** ADR-0123: an extension's rarity (percent per achievement id) written into a stored emulator list. */
+    setAchievementRarity(appid: number, rarity: Record<string, number>, provider: string, opts?: CallOptions) {
+        return call<{ ok?: boolean; written?: number; part?: Part<AchievementSet>; error?: string }>("SetAchievementRarity", { appid, rarity, provider }, opts);
+    },
     /** Disk only: every DB record and every saved mapping (M5a). Read in pages: Read in pages: Millennium refuses an answer over 8 MB and the stored achievements carry their icons. */
     async getAllRecords(opts?: CallOptions): Promise<{ records: Record<string, RecordResponse["parts"]> }> {
         const records: Record<string, RecordResponse["parts"]> = {};
@@ -533,6 +547,10 @@ export const backend = {
     steamStoreSaveIcon(appid: number, url: string, source: "steam-cdn" | "steamgriddb", steam_appid?: number, base64?: string) {
         return call<{ path?: string; previous?: string; error?: string }>("SteamStoreSaveIcon", { appid, url, source, steam_appid, base64 });
     },
+    /** Icon fallback: SteamGridDB's icon url for a shortcut whose other icons failed. */
+    steamStoreSgdbIcon(appid: number, title: string) {
+        return call<{ url?: string; none?: boolean; why?: string; error?: string }>("SteamStoreSgdbIcon", { appid, title });
+    },
     /** Icon plan: remember the icon the artwork surface set; `error` = the match changed meanwhile. */
     steamStoreRecordIcon(appid: number, info: { path: string; previous: string; source: "steam-cdn" | "steamgriddb"; steamAppid?: number }) {
         return call<{ ok?: boolean; error?: string }>("SteamStoreRecordIcon", {
@@ -543,10 +561,24 @@ export const backend = {
             steam_appid: info.steamAppid,
         });
     },
-    setAchievementSource(appid: number, source: "ra" | "none" | "pack", target?: string | number) {
+    setAchievementSource(appid: number, source: "ra" | "none" | "pack" | "exophase", target?: string | number) {
         return call<{ ok?: boolean; error?: string; source?: string; title?: string; total?: number; game_id?: number; hash_status?: string; steam_appid?: number; pack?: string }>(
             "SetAchievementSource",
             { appid, source, target },
+        );
+    },
+    /** What a RetroAchievements link would give, nothing saved (ADR-0122). */
+    previewAchievementSource(appid: number, target: string) {
+        return call<{ ok?: boolean; error?: string; game_id?: number; title?: string; console?: string; total?: number; hash_status?: string }>(
+            "PreviewAchievementSource",
+            { appid, target },
+        );
+    },
+    /** The Exophase games a title or a page address gives (ADR-0122 phase 2), nothing saved. */
+    previewExophaseSource(appid: number, target: string) {
+        return call<{ ok?: boolean; error?: string; choices?: { url: string; title: string; details?: string }[] }>(
+            "PreviewExophaseSource",
+            { appid, target },
         );
     },
     clearAchievementSource(appid: number) {

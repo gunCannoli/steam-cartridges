@@ -48,6 +48,15 @@ const VALIDATORS: { [K in SettingKey]: (raw: unknown) => Settings[K] } = {
             retroachievementsEnabled: r.retroachievementsEnabled === true,
             emulatorsEnabled: emu,
             nativePortsEnabled: r.nativePortsEnabled === true,
+            storeXboxEnabled: r.storeXboxEnabled === true,
+            storeGogEnabled: r.storeGogEnabled === true,
+            storeUbisoftEnabled: r.storeUbisoftEnabled === true,
+            storeBattlenetEnabled: r.storeBattlenetEnabled === true,
+            storeEaEnabled: r.storeEaEnabled === true,
+            storeHumbleEnabled: r.storeHumbleEnabled === true,
+            storeAmazonEnabled: r.storeAmazonEnabled === true,
+            storeItchEnabled: r.storeItchEnabled === true,
+            storeRockstarEnabled: r.storeRockstarEnabled === true,
             rpcs3Enabled: emu,
         };
     },
@@ -55,6 +64,22 @@ const VALIDATORS: { [K in SettingKey]: (raw: unknown) => Settings[K] } = {
     ignoredIssues: (raw) => {
         const out: Record<string, boolean> = {};
         if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (v === true) out[k] = true;
+        return out;
+    },
+    autoAddInstalled: (raw) => raw !== false,
+    storeSourcesSeeded: (raw) => raw === true,
+    storeSignInsCarried: (raw) => raw === true,
+    muteStoreNotifications: (raw) => raw !== false,
+    skipOnSteam: (raw) => raw !== false,
+    exophaseRarity: (raw) => raw !== false,
+    rockstarLaunchMode: (raw) => (raw === 'exe' ? 'exe' : 'launcher'),
+    ownCollections: (raw) => {
+        const out: Record<string, string> = {};
+        if (raw && typeof raw === 'object') {
+            for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+                if (typeof v === 'string' && v) out[k] = v;
+            }
+        }
         return out;
     },
 };
@@ -82,6 +107,14 @@ const current: Settings = {
     playtimeMode: 'auto',
     playtimeMigrated: false,
     disabledFeatures: '',
+    autoAddInstalled: true,
+    storeSourcesSeeded: false,
+    storeSignInsCarried: false,
+    muteStoreNotifications: true,
+    skipOnSteam: true,
+    exophaseRarity: true,
+    rockstarLaunchMode: 'launcher',
+    ownCollections: {},
 };
 const listeners = new Set<(key: SettingKey) => void>();
 /** The start-up settings-source line is logged once, not after every write (sync runs on each one). */

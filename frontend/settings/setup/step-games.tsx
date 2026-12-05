@@ -152,7 +152,7 @@ export function GamesStep({
             }
             if (row.no_sources) {
                 put(row);
-                note(id, "⚠ No source searched it: turn on a source in step 1 (Metadata), then Find matches again.");
+                note(id, "⚠ No source searched it: turn on a source in step 1 (Game sources), then Find matches again.");
                 return "no-sources";
             }
             put(row);

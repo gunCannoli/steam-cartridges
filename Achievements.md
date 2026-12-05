@@ -126,6 +126,7 @@ secret trophies and PlayStation rarity) is built in; the unlocks come from the p
 | --- | --- | --- | --- |
 | Bloodborne (CUSA03173) | [BloodBorneButPc](https://github.com/Awakenchan/BloodBorneButPc) | `Bloodborne.exe` or `Bloodborne Launcher.exe` | `user\trophies.log` |
 | Bloodborne (CUSA03173) | [bloodborne_pc](https://github.com/pyL1nx/bloodborne_pc) | `Bloodborne.exe` or `Play Bloodborne.exe` | `user\trophies.log` |
+| Bloodborne (CUSA00900) | [bbhost](https://github.com/droogie/bbhost) | `bbhost.exe` (or `bbhost` on Linux) | `%LOCALAPPDATA%\bbhost\data\trophies.txt`, `data\trophies.txt`, or `paths.data` in `bbhost.toml` |
 | The Legend of Zelda: Twilight Princess | [Dusklight](https://github.com/TwilitRealm/dusklight) | `Dusklight.exe` | `%APPDATA%\TwilitRealm\Dusklight\achievements.json`, or `data` beside the exe |
 
 ### What you need
@@ -164,11 +165,11 @@ RPCS3's trophy save (`TROPUSR.DAT`).
 
 1. **The game's `EBOOT.BIN` (or its `PS3_GAME` folder) in the shortcut's command**, for example
    `"C:\Emulators\RPCS3\rpcs3.exe" --no-gui "D:\PS3\Game\PS3_GAME\USRDIR\EBOOT.BIN"`.
-   **Or a disc image:** `"C:\Emulators\RPCS3\rpcs3.exe" --no-gui "D:\PS3\Game.iso"`. The trophy set is read from inside
-   the image; start the game once in RPCS3 so it installs the trophies, then open the game's page in Steam.
-2. **The game's trophy data next to it:** a `TROPDIR` folder (in `PS3_GAME`, or up to two folders above the `EBOOT.BIN`)
-   holding `TROPCONF.SFM`, or the copy RPCS3 keeps in its `dev_hdd0/home/<user>/trophy` folder (installed games and disc
-   images).
+   **Or a disc image:** `"C:\Emulators\RPCS3\rpcs3.exe" --no-gui "D:\PS3\Game.iso"`. The trophy list is read from inside
+   the image.
+2. **The game's trophy data:** the game's own `TROPDIR` (in `PS3_GAME`, up to two folders above the `EBOOT.BIN`, or inside
+   the `.iso`), or the copy RPCS3 keeps in its `dev_hdd0/home/<user>/trophy` folder. A game RPCS3 has never run shows its
+   whole list from the game's `TROPHY.TRP`, every trophy locked: RPCS3 records your unlocks only once you play it there.
 3. **RPCS3's own trophy saves**, created when you earn trophies in it. If you moved RPCS3's `dev_hdd0` folder
    (`config/vfs.yml`), it is found there too.
 
@@ -177,6 +178,12 @@ the game file's name) against the titles of the sets RPCS3 installed, only when 
 
 RPCS3's log is also read while you play. This source is built from RPCS3's documented formats and is not yet tested on
 a real installation; please report what you see.
+
+**Icons and rarity (every emulator source: RPCS3, shadPS4, Vita3K, Xenia).** Icons are read from the emulator's or the
+game's files and shrunk for Steam (a long list fills in over a few visits to the game's page). The emulators keep no
+rarity, so a list shows an estimate by grade (Platinum 5 %, Gold 15 %, Silver 30 %, Bronze 60 %). With **Steam
+Cartridges: Third Party** installed, the real figures come from Exophase's public pages (setting "Trophy rarity for
+emulator games", no account). When Exophase is unreachable, the estimates stay and nothing else changes.
 
 ## shadPS4 (PlayStation 4)
 

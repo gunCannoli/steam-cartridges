@@ -59,6 +59,51 @@ function M.trp_entries(path)
   return out
 end
 
+--- Every entry of a trophy pack (a PS3 TROPHY.TRP too): { [NAME] = { offset, size } }, names upper-case
+--- ("TROPCONF.SFM", "TROP005.PNG"), or nil and why. `read_at(offset, len)` returns the pack's bytes: a file, or a file
+--- inside a disc image (disc_hash.read_file). The entry table follows a 0x40 header (PS3, version-1 PS4 packs) or a 0x60
+--- one (later PS4 packs); the version only says which to try first, and a table is taken only when every entry has a
+--- plain name and lies after the table, inside the pack.
+function M.trp_index(read_at)
+  local head = read_at(0, 0x60) or ""
+  if u32be(head, 1) ~= 0xDCA24D00 then return nil, "not a trophy pack" end
+  local version, total, count, esize = u32be(head, 5), u64be(head, 9), u32be(head, 17), u32be(head, 21)
+  if not count or count == 0 or count > 4096 or not esize or esize < 48 or esize > 256 then
+    return nil, "bad trophy pack header"
+  end
+  for _, start in ipairs(version == 1 and { 0x40, 0x60 } or { 0x60, 0x40 }) do
+    local tbl = read_at(start, count * esize) or ""
+    if #tbl >= count * esize then
+      local out, good = {}, true
+      for i = 0, count - 1 do
+        local o = i * esize + 1
+        local name = (sub(tbl, o, o + 31):match("^[^%z]*") or ""):upper()
+        local off, size = u64be(tbl, o + 32), u64be(tbl, o + 40)
+        if name == "" or name:find("[^%w%._%-]") or not off or not size or off < start + count * esize
+          or (total and total > 0 and off + size > total) then
+          good = false
+          break
+        end
+        out[name] = { offset = off, size = size }
+      end
+      if good then return out end
+    end
+  end
+  return nil, "bad trophy pack table"
+end
+
+--- A file as the `read_at` of trp_index.
+function M.file_reader(path)
+  return function(offset, len)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    f:seek("set", offset)
+    local data = f:read(len)
+    f:close()
+    return data
+  end
+end
+
 --- One entry's bytes.
 function M.trp_read(path, entry)
   local f = io.open(path, "rb")
@@ -260,23 +305,46 @@ function M.base64(s)
   return concat(out)
 end
 
---- A PNG's bytes shrunk to size x size, as a data: URL, or nil and why.
+--- A PNG's width and height from its IHDR (no decode), or nil.
+function M.png_size(png)
+  if type(png) ~= "string" or sub(png, 1, 8) ~= "\137PNG\r\n\26\n" or sub(png, 13, 16) ~= "IHDR" or #png < 24 then return nil end
+  return u32be(png, 17), u32be(png, 21)
+end
+
+--- The centre square of an image (the longer side cut evenly on both ends), so a non-square picture is never stretched
+--- into Steam's square achievement icon. A square image is returned as it is.
+function M.crop_square(img)
+  if img.w == img.h then return img end
+  local side = math.min(img.w, img.h)
+  local x0, y0 = math.floor((img.w - side) / 2), math.floor((img.h - side) / 2)
+  local ch, rows = img.ch, {}
+  for y = 1, side do
+    local src, out = img.rows[y0 + y], {}
+    for i = 1, side * ch do out[i] = src[x0 * ch + i] end
+    rows[y] = out
+  end
+  return { w = side, h = side, ch = ch, rows = rows }
+end
+
+--- A PNG's bytes, centre-cropped to a square and shrunk to size x size, as a data: URL, or nil and why.
 function M.icon_url(png, size)
   local img, err = M.decode_png(png)
   if not img then return nil, err end
-  return "data:image/png;base64," .. M.base64(M.encode_png(M.resize(img, size or M.SIZE)))
+  return "data:image/png;base64," .. M.base64(M.encode_png(M.resize(M.crop_square(img), size or M.SIZE)))
 end
 
 --- Every trophy icon of a pack: { [trophy id] = data URL } (TROP000.PNG is id 0). Missing or unreadable icons are left
 --- out. Returns nil and why when the pack cannot be read.
-function M.from_trp(path, ids, size)
+function M.from_trp(path, ids, size, put)
   local entries, err = M.trp_entries(path)
   if not entries then return nil, err end
   local out = {}
   for _, id in ipairs(ids) do
     local e = entries[string.format("TROP%03d.PNG", id)]
     local png = e and M.trp_read(path, e)
-    local url = png and M.icon_url(png, size)
+    -- `put(id, png)` -> a file address (icon_files, ADR-0126); a data: URL only when it gives none
+    local url = png and put and put(id, png)
+    url = url or (png and M.icon_url(png, size))
     if url then out[id] = url end
   end
   return out

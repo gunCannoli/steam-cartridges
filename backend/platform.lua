@@ -43,6 +43,24 @@ function M.home()
   return slashes(M.is_windows() and (env("USERPROFILE") or "") or (env("HOME") or ""))
 end
 
+--- Flatpak Steam sets FLATPAK_ID inside its sandbox (never on Windows).
+function M.is_flatpak()
+  return not M.is_windows() and env("FLATPAK_ID") ~= nil
+end
+
+--- What decides whether a Linux user's folders are found, as booleans and counts only (the store code's [report] host
+--- line; came with the third-party merge, which kept the core's platform.lua without it).
+function M.host_summary()
+  local roots = 0
+  pcall(function() roots = #M.user_roots() end)
+  return {
+    os = M.os_name(), flatpak = M.is_flatpak(), home = M.home() ~= "",
+    xdg_config = (not M.is_windows()) and env("XDG_CONFIG_HOME") ~= nil or false,
+    xdg_data = (not M.is_windows()) and env("XDG_DATA_HOME") ~= nil or false,
+    roots = roots,
+  }
+end
+
 local ROOTS = {
   APPDATA = function()
     local x = env("XDG_CONFIG_HOME")

@@ -25,8 +25,20 @@ M.deps = {
   steam_details = nil, -- fun(steam_appid) -> metadata | nil ; nil = appdetails fetch + to_metadata
   igdb = nil,         -- fun(appid, title, info, names) -> metadata | nil ; nil = web_igdb.fetch_game_metadata
   screenscraper = nil, -- fun(appid, title, info) -> metadata | nil ; nil = screenscraper_media.jeu_for -> metadata
+  store_match = nil,  -- fun(entry) -> { kind, key, title, by } | nil ; nil = store_service.match_entry
   now = function() return os.time() end,
 }
+
+local function store_match(entry)
+  if M.deps.store_match then
+    local ok, m = pcall(M.deps.store_match, entry)
+    return ok and type(m) == "table" and m or nil
+  end
+  local ok, ss = pcall(require, "store_service")
+  if not ok or type(ss) ~= "table" or type(ss.match_entry) ~= "function" then return nil end
+  local ok_m, m = pcall(ss.match_entry, entry)
+  return ok_m and type(m) == "table" and m or nil
+end
 
 local function entries()
   if M.deps.entries then return M.deps.entries() end
@@ -264,19 +276,21 @@ local function row(e, collections)
     ach_source = st and (st.source or (st.schema_appid ~= nil and tostring(st.schema_appid))) or (choice and choice.achievements) or nil
   end)
   local meta = require("web_metadata_db").get(appid)
+  local sm = store_match(e)
   -- Detect's verdict included the Steam hit (scan has none): a proposal carries its own state and platform.
   local shown = (not choice and type(proposal) == "table" and proposal.state) and proposal or v
   return {
     appid = appid,
     name = e.name or "",
     state = shown.state,
-    platform = shown.platform,
-    platform_name = platform_name(choice and choice.platform or shown.platform),
+    platform = shown.platform or (sm and "pc" or nil),
+    platform_name = platform_name(choice and choice.platform or shown.platform or (sm and "pc" or nil)),
     candidates = v.candidates,
     signals = signal_lines(v),
     status = status,
     choice = choice,
     proposal = proposal or nil,
+    store = sm,
     metadata = meta and { title = meta.matched_title or meta.title, igdb_id = meta.igdb_id, ss_id = meta.ss_id } or nil,
     achievements = ach_source,
   }
@@ -387,20 +401,27 @@ function M.detect(appid, collection_names, forced_platform)
   local v = verdict.verdict(title, e, nil, effective_platform and { platform = effective_platform } or nil, collection_names)
   local is_conflict = (v.state == "conflict")
   local effective_v_platform = v.platform or (v.candidates and v.candidates[1])
-  if is_conflict and not effective_v_platform then
-    proposals.set_proposal(appid, false, M.deps.now())
-    log_detect(appid, title, "conflict", {}, "conflict: a manual link")
-    return row(e, collection_names)
-  end
+  -- Signals that disagree with none winning no longer stop the lookup (the user, 2026-12-04: a game with fewer or weaker
+  -- signals still gets a result, at a lower certainty): it is searched by title alone and proposed as disputed, which
+  -- Library Setup shows as Uncertain.
 
   local p = {
     platform = effective_v_platform,
     state = v.state,
     disputed = v.disputed or is_conflict,
-    dispute_reason = v.dispute_reason,
+    dispute_reason = v.dispute_reason
+      or ((is_conflict and not effective_v_platform) and "Platform signals disagree: found by title alone" or nil),
     candidates = v.candidates,
   }
   local attempts = {} -- what each source said, for the [detect] log line
+
+  -- Third-party store match from the shortcut itself (launch link, install folder, or linked store key).
+  local sm = store_match(e)
+  if sm then
+    p.store_kind, p.store_key, p.store_title, p.store_by = sm.kind, sm.key, sm.title, sm.by
+    if not p.platform then p.platform = "pc" end
+    attempts[#attempts + 1] = "store=" .. tostring(sm.kind) .. ":" .. tostring(sm.by)
+  end
 
   -- RetroAchievements first: a ROM hash names the game exactly, and its title is IGDB's second name.
   local ok_ra, ra, ra_why = pcall(ra_lookup, e)
@@ -496,7 +517,7 @@ function M.detect(appid, collection_names, forced_platform)
       p.year = p.year or info.year
     end
   end
-  p.title = p.steam_name or p.igdb_name or p.ss_name or p.ra_title
+  p.title = p.steam_name or p.igdb_name or p.ss_name or p.ra_title or p.store_title
   p.signals = signal_lines(v)
   -- Infer platform from metadata release list when unknown or ambiguous console (ADR-0086).
   if not p.platform and type(p.platforms) == "table" then
@@ -573,7 +594,7 @@ function M.detect_all(appids, collections)
       local v = verdict.verdict(title, e, nil, choice and choice.platform and { platform = choice.platform } or nil, collections and collections[tostring(appid)])
       contexts[appid] = { e = e, v = v, title = title }
 
-      if v.state ~= "conflict" or v.platform then
+      do -- every game is looked up; a conflict only lowers the certainty (above)
         -- 1. RetroAchievements hash
         local rom = ra.extract_rom_path(e.exe, e.launch_options)
         if rom then
@@ -657,7 +678,7 @@ function M.detect_all(appids, collections)
       for _, raw_id in ipairs(appids) do
         local appid = unsigned(raw_id)
         local ctx = contexts[appid]
-        if ctx and ctx.v and (ctx.v.state ~= "conflict" or ctx.v.platform) then
+        if ctx and ctx.v then
           local clean_t = tostring(ctx.title or ""):gsub('["\\]', " ")
           if clean_t ~= "" then
             local query = fields .. 'search "' .. clean_t .. '"; limit 15;'
@@ -706,7 +727,7 @@ function M.detect_all(appids, collections)
     for _, raw_id in ipairs(appids) do
       local appid = unsigned(raw_id)
       local ctx = contexts[appid]
-      if ctx and not ctx.has_meta and ctx.v and (ctx.v.state ~= "conflict" or ctx.v.platform) then
+      if ctx and not ctx.has_meta and ctx.v then
         local p_id = ctx.v.platform or (ctx.v.candidates and ctx.v.candidates[1])
         local p_info = p_id and require("platforms").BY_ID[p_id]
         local system_id = p_info and p_info.ss

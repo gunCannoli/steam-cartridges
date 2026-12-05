@@ -14,6 +14,19 @@ export interface ServicesConfig {
     /** Native PC ports with their own trophy files (Bloodborne PC, Dusklight, ...). */
     nativePortsEnabled?: boolean;
     rpcs3Enabled?: boolean;
+    /**
+     * Stores added as game sources (ADR-0127, the user 2026-12-05): their installed games are read on this PC, no sign-in,
+     * and auto-added only once the store is added. Signing in to Xbox, GOG or Ubisoft is for achievements only.
+     */
+    storeXboxEnabled?: boolean;
+    storeGogEnabled?: boolean;
+    storeUbisoftEnabled?: boolean;
+    storeBattlenetEnabled?: boolean;
+    storeEaEnabled?: boolean;
+    storeHumbleEnabled?: boolean;
+    storeAmazonEnabled?: boolean;
+    storeItchEnabled?: boolean;
+    storeRockstarEnabled?: boolean;
 }
 
 /** Nothing is on until the user picks it in onboarding (ADR-0091): no opinionated defaults. */
@@ -26,6 +39,15 @@ export const DEFAULT_SERVICES: ServicesConfig = {
     emulatorsEnabled: false,
     nativePortsEnabled: false,
     rpcs3Enabled: false,
+    storeXboxEnabled: false,
+    storeGogEnabled: false,
+    storeUbisoftEnabled: false,
+    storeBattlenetEnabled: false,
+    storeEaEnabled: false,
+    storeHumbleEnabled: false,
+    storeAmazonEnabled: false,
+    storeItchEnabled: false,
+    storeRockstarEnabled: false,
 };
 
 export type ControllerOverride = 'full' | 'partial' | 'none' | 'auto';
@@ -85,6 +107,22 @@ export interface Settings {
     playtimeMigrated: boolean;
     /** Kill switches (migration plan M0b): comma-separated feature ids skipped at start-up. Default "". */
     disabledFeatures: string;
+    /** Third-Party Stores: auto-add installed store games into per-store collections (default true), only for stores added as sources. */
+    autoAddInstalled: boolean;
+    /** Once: a store whose games auto-add made before 0.8.0 is added as a source, so an updating user keeps its auto-add. */
+    storeSourcesSeeded: boolean;
+    /** ADR-0127: the one-time carry-over of Xbox / GOG / Ubisoft sign-ins to their game sources has run. */
+    storeSignInsCarried: boolean;
+    /** Third-Party Stores: mute Steam notifications while playing a store game (default true). */
+    muteStoreNotifications: boolean;
+    /** Third-Party Stores: skip auto-adding store games already owned on Steam (default true). */
+    skipOnSteam: boolean;
+    /** Emulator trophy rarity from Exophase (default true, configured in Emulator Status). */
+    exophaseRarity: boolean;
+    /** Third-Party Stores: Rockstar launch mode ("launcher" | "exe"). */
+    rockstarLaunchMode: 'launcher' | 'exe';
+    /** Third-Party Stores: store kind -> Steam collection id created by auto-add. */
+    ownCollections: Record<string, string>;
 }
 export type SettingKey = keyof Settings;
 
@@ -121,4 +159,12 @@ export const DEFAULTS: Settings = {
     playtimeMode: 'auto',
     playtimeMigrated: false,
     disabledFeatures: '',
+    autoAddInstalled: true,
+    storeSourcesSeeded: false,
+    storeSignInsCarried: false,
+    muteStoreNotifications: true,
+    skipOnSteam: true,
+    exophaseRarity: true,
+    rockstarLaunchMode: 'launcher',
+    ownCollections: {},
 };

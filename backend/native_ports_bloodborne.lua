@@ -111,6 +111,80 @@ local function trophy_pack(port)
   return nil
 end
 
+--- Minimal `[paths]` reader for bbhost.toml (local beside the exe overrides per-user config).
+--- Relative paths in bbhost.toml are relative to the folder containing that config file.
+local function bbhost_paths(port)
+  local candidates = {}
+  local localdata = port.getenv("LOCALAPPDATA")
+  if localdata then candidates[#candidates + 1] = port.expand(localdata) .. "/bbhost/bbhost.toml" end
+  local appdata = port.getenv("APPDATA")
+  if appdata then candidates[#candidates + 1] = port.expand(appdata) .. "/bbhost/bbhost.toml" end
+  candidates[#candidates + 1] = port.root .. "/bbhost.toml"
+  local cfg_dir = port.getenv("BBHOST_CONFIG_DIR")
+  if cfg_dir and cfg_dir ~= "" then candidates[#candidates + 1] = port.expand(cfg_dir) .. "/bbhost.toml" end
+
+  local function resolve(raw, cfg_dir_path)
+    if not raw or raw == "" or raw == "PATH-TO-THE-GAME-DUMP" or raw == "PATH-TO-THE-EBOOT" then return nil end
+    local p = port.expand(raw)
+    local is_abs = p:sub(1, 1) == "/" or p:match("^%a:/") ~= nil
+    if not is_abs then
+      p = p:gsub("^%./", "")
+      p = cfg_dir_path .. "/" .. p
+    end
+    return (p:gsub("/+$", ""))
+  end
+
+  local out, seen = {}, {}
+  for _, cfg_path in ipairs(candidates) do
+    if not seen[cfg_path] then
+      seen[cfg_path] = true
+      local text = port.read(cfg_path)
+      if text then
+        local dir_of_cfg = port.parent(cfg_path) or port.root
+        local in_paths = false
+        for line in text:gmatch("[^\r\n]+") do
+          local trimmed = line:match("^%s*(.-)%s*$")
+          local sec = trimmed:match("^%[([^%]]+)%]")
+          if sec then
+            in_paths = sec:match("^%s*(.-)%s*$") == "paths"
+          elseif in_paths and trimmed ~= "" and trimmed:sub(1, 1) ~= "#" then
+            local k, v = trimmed:match('^([%w_]+)%s*=%s*"([^"]*)"')
+            if k and v then v = v:gsub('\\\\', '/')
+            else k, v = trimmed:match("^([%w_]+)%s*=%s*'([^']*)'") end
+            if k and v then
+              local resolved = resolve(v, dir_of_cfg)
+              if resolved then out[k] = resolved end
+            end
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function bbhost_unlock_files(port)
+  local p = bbhost_paths(port)
+  local out, seen = {}, {}
+  local function add(dir)
+    if not dir or dir == "" then return end
+    local f = dir .. "/trophies.txt"
+    if not seen[f] then seen[f] = true; out[#out + 1] = f end
+  end
+  add(p.data)
+  add(port.root .. "/data")
+  local localdata = port.getenv("LOCALAPPDATA")
+  if localdata then add(port.expand(localdata) .. "/bbhost/data") end
+  return out
+end
+
+local function bbhost_trophy_pack(port)
+  local rel = "/sce_sys/trophy/trophy00.trp"
+  local app0 = bbhost_paths(port).app0
+  if app0 and port.exists(app0 .. rel) then return app0 .. rel end
+  return trophy_pack(port)
+end
+
 return {
   {
     id = "bloodborne_awakenchan",
@@ -139,5 +213,18 @@ return {
     game = GAME,
     unlocks = UNLOCKS,
     trophy_pack = trophy_pack,
+  },
+  {
+    id = "bloodborne_bbhost",
+    name = "Bloodborne PC (bbhost)",
+    url = "https://github.com/droogie/bbhost",
+    programs = { "bbhost" },
+    markers = { "{exe}" },
+    controller = true,
+    store_match = false,
+    platform = "ps4",
+    game = GAME,
+    unlocks = { format = "id_time_log", files = bbhost_unlock_files },
+    trophy_pack = bbhost_trophy_pack,
   },
 }

@@ -32,7 +32,8 @@ export function buildSteamAchievements(
             strName: item.name,
             strDescription: item.description,
             // Steam draws a locked achievement from its grey picture and an unlocked one from the colour one
-            strImage: iconOf(isUnlocked ? item.icon : item.icon_locked || item.icon, !isUnlocked && !item.icon_locked),
+            // A source that gives one picture (an emulator's, ADR-0125), or the same one twice, gets its grey one made.
+            strImage: iconOf(isUnlocked ? item.icon : item.icon_locked || item.icon, !isUnlocked && (!item.icon_locked || item.icon_locked === item.icon)),
             bAchieved: isUnlocked,
             rtUnlocked: unlock?.unlocked_time ?? 0,
             bHidden: item.hidden === true,
@@ -168,6 +169,37 @@ export interface AchievementQueries {
         groups: Record<number, { groupid: number; is_achievable: boolean; completed_achievements: number; is_completed: boolean; time_completed?: number }>;
         schema_hash: number;
     };
+}
+
+/**
+ * The schema query keys Steam's Achievements section reads: `"schema"` (stable 1794536281) and `"schema_v2"` (beta
+ * 1796257707). Both are pinned: the key Steam does not read is never asked for, and the other one shows.
+ */
+export const SCHEMA_QUERY_KEYS = ["schema", "schema_v2"] as const;
+
+/** A full address (`https:`, `data:`, `file:`, `//host`): Steam must draw it as it is, never inside its own asset path. */
+export function isFullIconUrl(icon: unknown): icon is string {
+    return typeof icon === "string" && (/^[a-z][a-z0-9+.-]*:/i.test(icon) || icon.startsWith("//"));
+}
+
+/**
+ * Beta 1796257707: the client draws every achievement icon through `urlStore.BuildCachedAchievementIconURL(appid, icon)`,
+ * which answers `/clientassets/achievements/<appid>/<icon>` (an icon name from Steam's own schema). Ours are full
+ * addresses, so the builder hands a full address back unchanged and asks Steam's own builder for anything else.
+ * Returns false when there is nothing to wrap (stable has no such method) or it is wrapped already.
+ */
+const WRAPPED = Symbol.for("steam-cartridges.iconUrlPassThrough");
+export function passFullIconUrls(store: unknown): boolean {
+    const s = store as Record<string | symbol, unknown> | null | undefined;
+    const original = s?.BuildCachedAchievementIconURL;
+    if (typeof original !== "function" || (original as unknown as Record<symbol, unknown>)[WRAPPED]) return false;
+    const wrapped = function (this: unknown, appid: unknown, icon: unknown) {
+        if (isFullIconUrl(icon)) return icon;
+        return (original as (...a: unknown[]) => unknown).call(this, appid, icon);
+    };
+    (wrapped as unknown as Record<symbol, unknown>)[WRAPPED] = true;
+    s![("BuildCachedAchievementIconURL")] = wrapped;
+    return true;
 }
 
 /** Steam's base-game achievement group id (module 76045 `o`). */

@@ -67,27 +67,68 @@ end
 
 local MAX_CANDIDATES = 10
 
---- Manual link picker (Game Data editor): the store's own hits for a typed term, unclassified.
---- Read-only: nothing is mapped, suggested or cached (unlike M.search).
----@param term string
----@param http_get? fun(url: string): string|nil, string|nil   injectable for tests
----@return table  { candidates = { {steam_appid,name} } } | { error, candidates = {} }
-function M.candidates(term, http_get)
+--- The Steam app id a Cartridge search names (pure): a store, community, SteamDB or s.team link gives the id alone
+--- (`only` = true); plain digits give the id and are searched as a title too (`only` = false: "1942" is also a title).
+--- nil when the term names no id.
+function M.app_id_of(term)
+  local t = tostring(term or "")
+  local id = t:match("store%.steampowered%.com/app/(%d+)") or t:match("steamcommunity%.com/app/(%d+)")
+    or t:match("steamdb%.info/app/(%d+)") or t:match("s%.team/a/(%d+)")
+  if id then return tonumber(id), true end
+  id = t:match("^%s*(%d+)%s*$")
+  if id and #id <= 10 and tonumber(id) > 0 then return tonumber(id), false end
+  return nil, nil
+end
+
+--- Manual link picker (Cartridge page, Game Data editor): the store's own hits for a typed term, unclassified. Read-only:
+--- nothing is mapped, suggested or cached (unlike M.search). Returns { candidates = { { steam_appid, name, by_id?, kind?, unverified? } } } | { error }.
+--- An app id or a Steam link looks that app up directly (a request from a user: an unlisted game is never in the title
+--- search, but its appdetails answer). An id Steam's store has no page for (unlisted, removed, region-locked) is still
+--- offered, `unverified`, when nothing else matched: linking it is what editing steam_store.json by hand did.
+---@param details? fun(steam_appid: number, http_get: function): table|nil, string|nil   injectable for tests
+function M.candidates(term, http_get, details)
   term = tostring(term or ""):match("^%s*(.-)%s*$")
-  if #term < 2 then return { candidates = {} } end
   -- The user's own search: never held back by the offline breaker (see steam_store_throttle.http_get).
   http_get = http_get or function(url) return throttle.http_get(url, { user_action = true }) end
-  local body, err = http_get(M.url(term))
-  if not body then return { error = tostring(err or "request failed"), candidates = {} } end
-  local ok, data = pcall(json.decode, body)
-  if not ok or type(data) ~= "table" then return { error = "bad response", candidates = {} } end
   local out = {}
+  local id, only = M.app_id_of(term)
+  local id_missing = false
+  if id then
+    details = details or function(appid, get) return require("steam_store_appdetails").fetch(appid, get) end
+    local data, derr = details(id, http_get)
+    if type(data) == "table" and data.name then
+      out[1] = { steam_appid = id, name = tostring(data.name), by_id = true, kind = data.type and tostring(data.type) or nil }
+    elseif derr ~= nil and derr ~= "app not found" then
+      if only then return { error = tostring(derr), candidates = {} } end
+    else
+      id_missing = true
+    end
+    if only then
+      if id_missing then out[1] = { steam_appid = id, name = "Steam app " .. id, by_id = true, unverified = true } end
+      return { candidates = out }
+    end
+  end
+  if #term < 2 then
+    if id_missing then out[#out + 1] = { steam_appid = id, name = "Steam app " .. id, by_id = true, unverified = true } end
+    return { candidates = out }
+  end
+  local body, err = http_get(M.url(term))
+  if not body then
+    if #out > 0 then return { candidates = out } end
+    return { error = tostring(err or "request failed"), candidates = {} }
+  end
+  local ok, data = pcall(json.decode, body)
+  if not ok or type(data) ~= "table" then
+    if #out > 0 then return { candidates = out } end
+    return { error = "bad response", candidates = {} }
+  end
   for _, it in ipairs(type(data.items) == "table" and data.items or {}) do
-    if type(it) == "table" and it.id and it.name and (it.type == nil or it.type == "app") then
+    if type(it) == "table" and it.id and it.name and (it.type == nil or it.type == "app") and tonumber(it.id) ~= id then
       out[#out + 1] = { steam_appid = tonumber(it.id), name = it.name }
       if #out >= MAX_CANDIDATES then break end
     end
   end
+  if id_missing and #out == 0 then out[1] = { steam_appid = id, name = "Steam app " .. id, by_id = true, unverified = true } end
   return { candidates = out }
 end
 

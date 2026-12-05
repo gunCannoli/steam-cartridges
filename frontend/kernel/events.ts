@@ -56,6 +56,8 @@ export interface Events {
     "install-state.requested": { appid: number; kind: "install" | "uninstall" };
     /** The community surface showed Steam's viewer for a manual card (features plan F2c): app/manuals renders its pages. */
     "community.manual-opened": { appid: ShortcutId; key: string };
+    /** A store game's Steam game had no Community Content, or cards that never laid out: the store's own cards answer (counts only). */
+    "community.native-fallback": { native: number; why: string; cards: number };
 }
 
 /** One new unlock, as the surfaces show it (name, description and icon from the record's schema). */

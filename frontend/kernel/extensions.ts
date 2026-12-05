@@ -109,6 +109,18 @@ export interface ProvidedAchievementSet {
     unlocks: Record<string, number>;
 }
 
+/** 1.4.0: an emulator trophy list whose rarity is still the per-grade default (ADR-0123). */
+export interface RaritySet {
+    appid: number;
+    /** The shortcut's name. */
+    title: string;
+    /** The trophy set's own title when its files carry one (RPCS3, Vita3K: TROPCONF.SFM <title-name>). */
+    setTitle?: string;
+    /** The console the emulator runs: "ps3" (RPCS3), "ps4" (shadPS4), "vita" (Vita3K), "x360" (Xenia). */
+    platform: "ps3" | "ps4" | "vita" | "x360";
+    achievements: { id: string; name: string }[];
+}
+
 export interface InstalledGame {
     store: "epic" | "xbox" | string;
     id: string;
@@ -202,6 +214,14 @@ export interface SteamCartridgesAPI {
     reportInstallState(appid: number, state: ReportedInstallState, opts: ReportOptions): Promise<{ ok: boolean }>;
     /** 1.3.0: Steam's Install / Uninstall for the appids this extension reported call the handler, never Steam's wizard. */
     registerInstallHandler(handler: InstallHandler): () => void;
+    /** 1.4.0: emulator trophy lists with no real rarity yet (ADR-0123). Disk only; an empty list when there are none. */
+    listAchievementSetsForRarity(): Promise<RaritySet[]>;
+    /**
+     * 1.4.0: an extension's rarity for one of those lists: percent (0-100) per achievement id. Only the ids of the list are
+     * taken; the others keep their default. Resolves to how many were written. The core never needs it: without it the
+     * per-grade defaults stay.
+     */
+    reportAchievementRarity(appid: number, rarity: Record<string, number>, opts: ReportOptions): Promise<{ ok: boolean; written: number }>;
 }
 
 /** Where the registry hands what extensions push (index.tsx wires app/achievements and app/provided). */
@@ -212,6 +232,8 @@ export interface ExtensionSink {
     forgetGame: SteamCartridgesAPI["forgetGame"];
     reportInstallState: SteamCartridgesAPI["reportInstallState"];
     registerInstallHandler: SteamCartridgesAPI["registerInstallHandler"];
+    listAchievementSetsForRarity: SteamCartridgesAPI["listAchievementSetsForRarity"];
+    reportAchievementRarity: SteamCartridgesAPI["reportAchievementRarity"];
 }
 
 const NO_SINK: ExtensionSink = {
@@ -221,6 +243,8 @@ const NO_SINK: ExtensionSink = {
     forgetGame: async () => ({ ok: false }),
     reportInstallState: async () => ({ ok: false }),
     registerInstallHandler: () => () => undefined,
+    listAchievementSetsForRarity: async () => [],
+    reportAchievementRarity: async () => ({ ok: false, written: 0 }),
 };
 
 export interface RegistryOptions {
@@ -248,7 +272,7 @@ export function createExtensionRegistry(sink: Partial<ExtensionSink> = {}, opts:
     const quitListeners: ((context: AppContext) => void)[] = [];
 
     const api: SteamCartridgesAPI = {
-        version: "1.3.0",
+        version: "1.4.0",
         registerAchievementProvider(provider) {
             const existing = achievementProviders.findIndex((p) => p.id === provider.id);
             if (existing >= 0) achievementProviders.splice(existing, 1);
@@ -348,6 +372,12 @@ export function createExtensionRegistry(sink: Partial<ExtensionSink> = {}, opts:
         },
         forgetGame(appid, opts) {
             return guarded("forgetGame", [appid, opts]);
+        },
+        listAchievementSetsForRarity() {
+            return guarded("listAchievementSetsForRarity", []);
+        },
+        reportAchievementRarity(appid, rarity, opts) {
+            return guarded("reportAchievementRarity", [appid, rarity && typeof rarity === "object" ? rarity : {}, opts]);
         },
         reportInstallState(appid, state, opts) {
             return guarded("reportInstallState", [appid, state, opts]);

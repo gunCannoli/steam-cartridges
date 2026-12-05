@@ -166,6 +166,24 @@ function config.get_screenscraper_credentials()
   return { user = u, pass = p, dev_user = dev_user, dev_pw = dev_pw }
 end
 
+--- The Xbox account (ADR-0056): the Microsoft refresh token and whose it is, or nil when signed out.
+---@return table|nil { refresh_token = string, xuid = string, gamertag = string }
+function config.get_xbox_account()
+  local env_map = get_env_map()
+  local token = env_map["xbox_refresh_token"]
+  if token and #token > 0 then
+    return { refresh_token = token, xuid = env_map["xbox_xuid"] or "", gamertag = env_map["xbox_gamertag"] or "" }
+  end
+  return nil
+end
+
+--- One stored value of the data folder's .env (GOG, Ubisoft, Exophase sessions), or nil. Never logged.
+function config.get_value(key)
+  local v = get_env_map()[tostring(key):lower()]
+  if v and #v > 0 then return v end
+  return nil
+end
+
 --- At start-up: the keys an earlier version protected (ADR-0099) are written back as plain text, once (ADR-0103), and the old SteamGridDB key file is
 --- folded into the `.env`. A token that cannot be opened stays as it is and is named in the log. Returns { converted, left } for the log.
 function config.protect_existing()

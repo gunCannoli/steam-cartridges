@@ -1,13 +1,30 @@
 // Settings: Library Analytics (migration plan M8c). The counts link directly to Library Setup steps and filters.
-import { useEffect, useRef } from "react";
-import { PanelSection } from "@steambrew/client";
-import { Blocks, StatRow } from "../components";
+import { useEffect, useRef, useState } from "react";
+import { DialogButton, PanelSection } from "@steambrew/client";
+import { ActionRow, Blocks, BUTTON_STYLE, SettingsModal, StatRow } from "../components";
 import type { SetupFilter } from "../../domain/library-setup";
 import { LibrarySetupWindow } from "../setup/setup-window";
 import { useLibraryIssues } from "../game-editor/library-issues";
 import { useSyncProgress } from "../sync-progress";
 import { usePanelContext } from "../context";
 import { backend } from "../../ports/backend";
+import { backend as tpBackend, type InstalledStoreGame } from "../../third-party/backend";
+import { openDetectedGamesDialog, type DetectedGameEntry } from "../../third-party/dialogs";
+import { MORE_STORES, MORE_STORE_IDS } from "../../third-party/settings/defaults";
+
+const STORE_ROWS: ReadonlyArray<{ id: string; label: string }> = [
+    { id: "xbox", label: "Xbox" },
+    { id: "rockstar", label: "Rockstar Games Launcher" },
+    ...MORE_STORE_IDS.map((id) => ({ id, label: MORE_STORES[id] })),
+];
+
+interface DetectedStoreRow {
+    id: string;
+    label: string;
+    games: DetectedGameEntry[];
+}
+
+let cachedStores: DetectedStoreRow[] | null = null;
 
 /** The setup window's share of the screen: 60% width, 80% height. */
 const SETUP_SCALE = { width: 0.6, height: 0.8 };
@@ -17,6 +34,30 @@ export function RevisionSection() {
     const library = useLibraryIssues();
     const syncProgress = useSyncProgress();
     const { stats } = library;
+    const [stores, setStores] = useState<DetectedStoreRow[] | null>(cachedStores);
+    const [showStoresModal, setShowStoresModal] = useState(false);
+
+    useEffect(() => {
+        tpBackend
+            .storeInstalledGames(true, false, true, "launcher", [...MORE_STORE_IDS])
+            .then((r) => {
+                const rows: DetectedStoreRow[] = STORE_ROWS.map(({ id, label }) => {
+                    const list = Array.isArray((r as any)?.[id]) ? ((r as any)[id] as InstalledStoreGame[]) : [];
+                    return {
+                        id,
+                        label,
+                        games: list
+                            .filter((g) => Boolean(g?.title))
+                            .map((g) => ({ title: g.title, state: g.inLibrary ? "In library" : "Installed" })),
+                    };
+                });
+                cachedStores = rows;
+                setStores(rows);
+            })
+            .catch(() => undefined);
+    }, []);
+
+    const totalStoreGames = stores ? stores.reduce((sum, s) => sum + s.games.length, 0) : null;
 
     // The counts in the shared log, once per panel open (counts only, never a name): a report answers
     // "empty library or empty results" without a screenshot.
@@ -76,9 +117,35 @@ export function RevisionSection() {
                             warn
                             onClick={() => openSetup(3, "issues")}
                         />
+                        <StatRow
+                            label="External Store Games"
+                            value={totalStoreGames ?? 0}
+                            onClick={stores ? () => setShowStoresModal(true) : undefined}
+                        />
                     </>
                 </Blocks>
             </PanelSection>
+            <SettingsModal title="Detected Store Games" isOpen={showStoresModal} onClose={() => setShowStoresModal(false)} width="480px">
+                <PanelSection>
+                    <Blocks>
+                        <>
+                            {(stores ?? []).map((row) => (
+                                <StatRow
+                                    key={row.id}
+                                    label={row.label}
+                                    value={row.games.length}
+                                    onClick={() => openDetectedGamesDialog(row.label, row.games)}
+                                />
+                            ))}
+                        </>
+                        <ActionRow>
+                            <DialogButton onClick={() => setShowStoresModal(false)} style={BUTTON_STYLE}>
+                                Close
+                            </DialogButton>
+                        </ActionRow>
+                    </Blocks>
+                </PanelSection>
+            </SettingsModal>
         </div>
     );
 }

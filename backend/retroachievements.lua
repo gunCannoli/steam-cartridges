@@ -79,6 +79,14 @@ function M.enabled()
   return services.retroachievementsEnabled == true
 end
 
+--- The badges as square PNG files under Steam's steamui (ra_badges.localize, ADR-0126), within its per-call budget; one
+--- sensor line with counts. Never fails the fetch.
+local function localize_badges(schema)
+  if type(schema) ~= "table" or type(schema.achievements) ~= "table" then return end
+  local ok, n = pcall(function() return require("ra_badges").localize(schema.achievements) end)
+  logger:info(string.format("[icons] retroachievements badges files=%s of %d", ok and tostring(n) or "error", #schema.achievements))
+end
+
 local function note(msg)
   local ok, plog = pcall(require, "plog")
   if ok then plog.event("retroachievements", msg) end
@@ -1282,6 +1290,7 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key)
   local achievements = {}
   local unlocks = {}
   local game_title = ""
+  local game_console = ""
 
   local function parse_iso_time(s)
     if not s or type(s) ~= "string" then return nil end
@@ -1328,6 +1337,7 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key)
       local decode_ok, data = pcall(json.decode, res.body)
       if decode_ok and type(data) == "table" and data.Title then
         game_title = tostring(data.Title or "")
+        game_console = tostring(data.ConsoleName or "")
         local raw_achs = data.Achievements or {}
         local num_players = tonumber(data.NumDistinctPlayers) or tonumber(data.NumDistinctPlayersCasual) or 0
 
@@ -1368,6 +1378,7 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key)
           ra_game_id = gid,
           native_appid = 0,
           title = game_title,
+          console = game_console,
           total = #achievements,
           fetched_at = os.time(),
           hardcore = is_hardcore,
@@ -1505,6 +1516,7 @@ function M.refresh_unlocks(s_appid, st, is_hardcore)
       added = added + 1
     end
   end
+  localize_badges(schema)
   store.save_schema_and_sync(s_appid, "ra_" .. tostring(game_id), schema, merged, "retroachievements")
   if added > 0 then
     logger:info(string.format("RetroAchievements: %d unlock(s) for shortcut %d came from the profile (another device or the website)", added, s_appid))
@@ -1650,6 +1662,7 @@ function M.get_or_fetch(shortcut_appid, hardcore)
       if not unlocks[id] then unlocks[id] = info end
     end
   end
+  localize_badges(schema)
   store.save_schema_and_sync(s_appid, schema_key, schema, unlocks, "retroachievements")
 
   local final_state = store.get_state(s_appid)

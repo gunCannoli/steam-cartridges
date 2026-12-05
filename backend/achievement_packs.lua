@@ -31,7 +31,8 @@ M.deps = {
   bundled = nil, -- the packs that ship with the plugin; nil = the `packs` folder beside this file
   choices = nil, -- { load() -> { [appid] = pack id }, save(t) } ; nil = <data dir>/pack_choices.json
   icons = nil, -- trophy_pack_icons-like module: { icon_url(png, size), trp_entries(path), from_trp(path, ids) }
-  ra = nil,    -- ra_badges-like module: { valid(name), available(name), fetch(names) -> { [name] = data URL } }
+  ra = nil,    -- ra_badges-like module: { valid(name), available(name), fetch(names) -> { [name] = icon address } }
+  put = nil,   -- fun(rel, png) -> file address | nil ; nil = icon_files.put_png (ADR-0126)
 }
 
 M.MAX_BYTES = 1024 * 1024
@@ -614,7 +615,17 @@ function M.icon_count(def, exe_dir)
   return n
 end
 
---- The icons, decoded and shrunk: { [achievement id] = data URL }.
+--- One pack icon as a square PNG file (icon_files, ADR-0126): its address, or nil (not a PNG, or no writable folder:
+--- then the data: URL below).
+local function put_file(def, tid, png)
+  local put = M.deps.put or function(rel, bytes) return require("icon_files").put_png(rel, bytes) end
+  local files = require("icon_files")
+  local ok, url = pcall(put, "pack_" .. files.safe(def.id) .. "/" .. files.safe(tid) .. ".png", png)
+  if ok and type(url) == "string" then return url end
+  return nil
+end
+
+--- The icons: { [achievement id] = file address, or a data: URL when files cannot be written }.
 function M.icons(def, exe_dir)
   local mod = icons_mod()
   local plan = M.icon_plan(def, exe_dir)
@@ -626,8 +637,13 @@ function M.icons(def, exe_dir)
     elseif src and src.png then
       local png = io_.read(src.png)
       if png and #png <= M.MAX_ICON_BYTES then
-        local ok, url = pcall(mod.icon_url, png, 64)
-        if ok and url then out[t.id] = url end
+        local file = put_file(def, t.id, png)
+        if file then
+          out[t.id] = file
+        else
+          local ok, url = pcall(mod.icon_url, png, 64)
+          if ok and url then out[t.id] = url end
+        end
       end
     elseif src and src.trp then
       by_trp[src.trp] = by_trp[src.trp] or {}
@@ -635,9 +651,9 @@ function M.icons(def, exe_dir)
     end
   end
   for trp, list in pairs(by_trp) do
-    local positions = {}
-    for _, t in ipairs(list) do positions[#positions + 1] = t.position end
-    local ok, got = pcall(mod.from_trp, trp, positions)
+    local positions, id_at = {}, {}
+    for _, t in ipairs(list) do positions[#positions + 1] = t.position; id_at[t.position] = t.id end
+    local ok, got = pcall(mod.from_trp, trp, positions, 64, function(pos, png) return put_file(def, id_at[pos], png) end)
     if ok and type(got) == "table" then
       for _, t in ipairs(list) do out[t.id] = got[t.position] end
     end

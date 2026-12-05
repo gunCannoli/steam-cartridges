@@ -72,6 +72,9 @@ let deps: CommunityDeps = {
 
 /** Shortcut appid -> its feed, from record.media (render). */
 const feeds = new Map<number, FeedItem[]>();
+/** Native Steam appid -> the shortcut whose feed fills that game's Community section when Steam has no content of its own
+ *  (a store game matched to a Steam game: native-links hands Steam's section the native appid, which is often empty). */
+const nativeFill = new Map<number, number>();
 let hook: ReturnType<typeof keepJsxPatched> | undefined;
 let lastJsx: JsxHookDiagnostics[] = [];
 let learnScheduled = false;
@@ -100,6 +103,9 @@ const coverWait = new Map<number, "waiting" | "done">();
 let ManualPages: ((props: { appid: number; manualKey: string }) => unknown) | undefined;
 /** How many of our image viewers are open: the viewer-only tweaks (label, date, image height) apply only then. */
 let openViewers = 0;
+let filled = 0;
+/** The last appids Steam's loader was asked for (diagnostics: a native one means native-links handed the section the Steam game). */
+const loaded: number[] = [];
 let served = 0;
 
 interface SectionInstance {
@@ -108,6 +114,66 @@ interface SectionInstance {
     m_elInnerContainer?: HTMLElement;
     m_bOnScreen?: boolean;
     forceUpdate?: () => void;
+}
+
+/** Mounted Community sections (weak), so a feed that arrives after Steam asked for a store game's content can give the section a fresh load. */
+const reloadedFor = new Set<string>();
+/** Steam appids whose own Community content did not show (empty, or cards that never laid out): our feed answers for them. */
+const oursFor = new Set<number>();
+const liveSections = new Set<WeakRef<SectionInstance>>();
+function rememberSection(section: SectionInstance): void {
+    for (const ref of liveSections) {
+        const known = ref.deref();
+        if (!known) liveSections.delete(ref);
+        else if (known === section) return;
+    }
+    liveSections.add(new WeakRef(section));
+}
+
+/** A mounted section for this Steam appid whose loader has not asked for anything yet: start its first load (Steam's own triggers miss in a busy page open). */
+function startNativeLoad(native: number): void {
+    try {
+        for (const ref of liveSections) {
+            const section = ref.deref();
+            const loader = section?.m_loader as { m_nNextPage?: unknown; m_bHasEmptyRows?: unknown; LoadAdditionalContent?: () => void } | undefined;
+            if (!section || section.props?.appid !== native || !loader) continue;
+            if (loader.m_nNextPage === 1 && loader.m_bHasEmptyRows === true && typeof loader.LoadAdditionalContent === "function") {
+                firstPageLoads++;
+                loader.LoadAdditionalContent();
+            }
+        }
+    } catch (err) {
+        deps.reportError("community", err);
+    }
+}
+
+/** The section showing this Steam appid gets a fresh loader (it was answered by Steam before our feed existed). Never throws. */
+function reloadNativeSection(native: number): void {
+    try {
+        for (const ref of liveSections) {
+            const section = ref.deref();
+            if (!section) {
+                liveSections.delete(ref);
+                continue;
+            }
+            const old = section.m_loader;
+            if (!old || section.props?.appid !== native || typeof old.constructor !== "function") continue;
+            old.CancelRequests?.();
+            const fresh = new old.constructor(native) as NonNullable<SectionInstance["m_loader"]>;
+            const el = section.m_elInnerContainer;
+            if (el) {
+                fresh.OnBind?.(el.clientWidth);
+                const rect = el.getBoundingClientRect();
+                const height = el.ownerDocument.defaultView?.innerHeight ?? 0;
+                section.m_bOnScreen = rect.bottom > 0 && rect.top < height;
+            }
+            section.m_loader = fresh;
+            loaderRebuilds++;
+            section.forceUpdate?.();
+        }
+    } catch (err) {
+        deps.reportError("community", err);
+    }
 }
 
 /**
@@ -143,7 +209,14 @@ function patchLoader(section: new (props: unknown) => { m_loader?: object }): vo
     const patch = replacePatch(proto, "LoadCommunityContentAndVotes", function (args: unknown[]): unknown {
         if (!deps.isEnabled("community")) return callOriginal;
         try {
-            const answer = loaderAnswer(args[0], args[1], (appid) => feeds.get(appid));
+            loaded.push(Number(args[0]));
+            if (loaded.length > 8) loaded.shift();
+            // A Steam game that stands for a store shortcut with a feed (native-links gave the section the Steam appid): our feed answers
+            // for the shortcut, so the store's own pictures show even where Steam's content for that game is thin or will not lay out.
+            // Steam's own content for that game comes first (it is native); ours answers once Steam's came back empty or did not lay out.
+            const shortcutOfNative = oursFor.has(Number(args[0])) ? nativeFill.get(Number(args[0])) : undefined;
+            const answer = loaderAnswer(shortcutOfNative ?? args[0], args[1], (appid) => feeds.get(appid));
+            if (shortcutOfNative !== undefined && answer) filled++;
             if (!answer) {
                 // A shortcut whose media is still being fetched: keep Steam's placeholder rows loading (they animate
                 // while this call is pending) and answer when the feed is ready.
@@ -161,12 +234,47 @@ function patchLoader(section: new (props: unknown) => { m_loader?: object }): vo
             return callOriginal;
         }
     });
+    // Steam's own answer for a store game's Steam game: empty, or cards that never become rows, and the store's pictures take over.
+    const checkNative = function (this: unknown, args: unknown[], ret: unknown): unknown {
+        try {
+            const native = Number(args[0]);
+            const shortcut = nativeFill.get(native);
+            if (shortcut === undefined || oursFor.has(native) || Number(args[1]) > 1 || !deps.isEnabled("community")) return ret;
+            const loader = this as { m_vecCards?: unknown[]; m_rows?: unknown[] };
+            const takeOver = (why: string): void => {
+                if (oursFor.has(native) || nativeFill.get(native) !== shortcut) return;
+                oursFor.add(native);
+                logger.info(`Community: Steam's own content for ${native} ${why}; the store's ${feeds.get(shortcut)?.length ?? 0} cards are shown`);
+                deps.bus.emit("community.native-fallback", { native, why, cards: feeds.get(shortcut)?.length ?? 0 });
+                reloadNativeSection(native);
+            };
+            const then = (ret as { then?: unknown } | undefined)?.then;
+            if (typeof then !== "function") return ret;
+            return (ret as Promise<{ vecContent?: unknown[] } | undefined>).then((r) => {
+                const n = Array.isArray(r?.vecContent) ? r!.vecContent!.length : 0;
+                if (n === 0) {
+                    setTimeout(() => takeOver("had nothing"), 0);
+                } else {
+                    // laid out? Steam builds rows when it has cards and a visible section; give it a moment, then look
+                    setTimeout(() => {
+                        const rows = Array.isArray(loader.m_rows) ? loader.m_rows.length : -1;
+                        if (rows === 0) takeOver(`gave ${n} cards that did not lay out (rows=0)`);
+                    }, 4000);
+                }
+                return r;
+            });
+        } catch (err) {
+            deps.reportError("community", err); // fail-open: Steam's own answer
+            return ret;
+        }
+    };
+    const checkPatch = afterPatch(proto, "LoadCommunityContentAndVotes", checkNative);
     // Load the first page when Steam binds or resizes the loader (see core.shouldLoadFirstPage): Steam's own triggers miss
     // when the observer's first callback comes after its 1 s timer. LoadAdditionalContent is guarded by Steam's state.
     const loadFirstPage = function (this: unknown, _args: unknown[], ret: unknown): unknown {
         try {
             const loader = this as { LoadAdditionalContent?: () => void; m_nNextPage?: unknown; m_bHasEmptyRows?: unknown; m_unAppID?: unknown };
-            if (deps.isEnabled("community") && typeof loader.LoadAdditionalContent === "function" && shouldLoadFirstPage(loader, (appid) => feeds.has(appid) || !settled.has(appid))) {
+            if (deps.isEnabled("community") && typeof loader.LoadAdditionalContent === "function" && (shouldLoadFirstPage(loader, (appid) => feeds.has(appid) || !settled.has(appid)) || nativeFirstPage(loader))) {
                 firstPageLoads++;
                 loader.LoadAdditionalContent();
             }
@@ -183,6 +291,7 @@ function patchLoader(section: new (props: unknown) => { m_loader?: object }): vo
         typeof sectionProto.componentDidUpdate === "function"
             ? afterPatch(sectionProto, "componentDidUpdate", function (this: SectionInstance, args: unknown[], ret: unknown): unknown {
                   try {
+                      rememberSection(this);
                       if (deps.isEnabled("community")) rebuildStaleLoader(this, (args[0] as { appid?: unknown } | undefined)?.appid);
                   } catch (err) {
                       deps.reportError("community", err); // fail-open: Steam's own (stale) loader
@@ -190,13 +299,25 @@ function patchLoader(section: new (props: unknown) => { m_loader?: object }): vo
                   return ret;
               })
             : undefined;
+    const mountPatch =
+        typeof sectionProto.componentDidMount === "function"
+            ? afterPatch(sectionProto, "componentDidMount", function (this: SectionInstance, _args: unknown[], ret: unknown): unknown {
+                  rememberSection(this);
+                  return ret;
+              })
+            : undefined;
     unpatchLoader = () => {
-        for (const p of [updatePatch, resizePatch, bindPatch, patch]) p?.unpatch();
+        for (const p of [mountPatch, updatePatch, resizePatch, bindPatch, checkPatch, patch]) p?.unpatch();
     };
     lastJsx = hook?.diagnostics() ?? [];
     hook?.dispose(); // learned: the jsx observer is not needed any more
     hook = undefined;
     logger.info("Community Content loader patched.");
+}
+
+/** The loader of a Steam game that stands for a store shortcut with a feed: Steam's own first-page triggers miss it just the same. */
+function nativeFirstPage(loader: { m_nNextPage?: unknown; m_bHasEmptyRows?: unknown; m_unAppID?: unknown }): boolean {
+    return loader.m_nNextPage === 1 && loader.m_bHasEmptyRows === true && nativeFill.has(Number(loader.m_unAppID));
 }
 
 /** A component that renders nothing (Steam's vote, award, comment and Report controls on our cards). */
@@ -401,6 +522,10 @@ export function communityDiagnostics(): {
     patched: boolean;
     feeds: Record<number, number>;
     served: number;
+    filled: number;
+    loaded: number[];
+    nativeFill: Record<number, number>;
+    oursFor: number[];
     firstPageLoads: number;
     loaderRebuilds: number;
     cardsHidden: number;
@@ -409,7 +534,7 @@ export function communityDiagnostics(): {
 } {
     const counts: Record<number, number> = {};
     feeds.forEach((feed, appid) => (counts[appid] = feed.length));
-    return { patched: !!unpatchLoader, feeds: counts, served, firstPageLoads, loaderRebuilds, cardsHidden, cardsHook: !!cardsHook, jsx: hook?.diagnostics() ?? lastJsx };
+    return { patched: !!unpatchLoader, feeds: counts, served, filled, loaded: [...loaded], nativeFill: Object.fromEntries(nativeFill), oursFor: [...oursFor], firstPageLoads, loaderRebuilds, cardsHidden, cardsHook: !!cardsHook, jsx: hook?.diagnostics() ?? lastJsx };
 }
 
 export function createCommunitySurface(d: CommunityDeps): Surface {
@@ -422,9 +547,14 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
         render(appid: ShortcutId, record) {
             const media = record?.media;
             const items: MediaItem[] = media?.status === "ok" && Array.isArray(media.data?.items) ? media.data!.items : [];
+            const native = record?.identity?.data?.native?.appid;
             if (items.length === 0) {
                 forgetViewerMeta(appid);
                 feeds.delete(appid);
+                if (typeof native === "number") {
+                    nativeFill.delete(native);
+                    oursFor.delete(native);
+                }
                 if (media && media.status !== "pending") {
                     settled.add(appid); // nothing will come: Steam is told there is no content
                     firstPageHold.release(appid);
@@ -433,6 +563,15 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
             }
             const feed = toFeedItems(appid, items, (key) => deps.imageOf(appid, key), (key) => deps.coverOf(appid, key));
             feeds.set(appid, feed);
+            if (typeof native === "number") {
+                nativeFill.set(native, appid);
+                const stamp = `${native}:${appid}:${items.length}`;
+                if (!reloadedFor.has(stamp)) {
+                    reloadedFor.add(stamp);
+                    if (oursFor.has(native)) reloadNativeSection(native); // Steam's content already failed to show: the section asks again for ours
+                    else startNativeLoad(native); // Steam's own content first: make sure its load starts
+                }
+            }
             // A manual's cover is its first page (a blob: URL): the viewer finds the manual by that URL.
             const manualsByUrl = new Map<string, { appid: number; key: string }>();
             for (const item of items) {
@@ -462,6 +601,7 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
         clear: (appid) => {
             forgetViewerMeta(appid);
             feeds.delete(appid);
+            for (const [native, shortcut] of nativeFill) if (shortcut === appid) { nativeFill.delete(native); oursFor.delete(native); }
             settled.delete(appid);
             coverWait.delete(appid);
             firstPageHold.release(appid);
@@ -478,6 +618,8 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
             settled.clear();
             coverWait.clear();
             feeds.clear();
+            nativeFill.clear();
+            oursFor.clear();
             viewerMeta.clear();
             viewerUrlsByApp.clear();
             openViewers = 0;
