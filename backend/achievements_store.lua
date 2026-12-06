@@ -137,18 +137,25 @@ local function save_deferrable()
   if deferred >= BATCH_MAX then M.flush() end
 end
 
-function M._reset() state = nil; batching, dirty, deferred = false, false, 0; recent, last_save_ms, spaced, spaced_told = {}, nil, 0, false end
+local missing_schema_told = {}
+function M._reset() state = nil; batching, dirty, deferred = false, false, 0; recent, last_save_ms, spaced, spaced_told = {}, nil, 0, false; missing_schema_told = {} end
 
 local function to_schema_key(id)
-  -- A source's own list: "ra_<game>", "ps3_<id>", "ps4_<id>", "epic_<namespace>", "xbox_<title id>" (ADR-0056), a
-  -- native port's "native_port_<game>" (ADR-0072) or an achievement pack's "pack_<id>" (ADR-0081); a number is a native
-  -- appid. Native port keys used to fall through to "0", so two ports' games shared (and overwrote) one schema; a game
-  -- stored that way finds no schema under its own key and is built again on its next refresh, unlocks kept.
-  if type(id) == "string" and (id:match("^ra_") or id:match("^ps3_") or id:match("^ps4_") or id:match("^epic_") or id:match("^xbox_")
-    or id:match("^native_port_") or id:match("^pack_") or id == "none") then
+  -- A source's own list uses a prefixed string key ("ra_<game>", "exo_<slug>", "ps3_<id>", "ps4_<id>", "vita_<id>",
+  -- "xenia_<id>", "epic_<namespace>", "xbox_<title id>", "native_port_<game>", "pack_<id>", "none"); a number (or
+  -- integer string) is a native Steam appid. Preserving every non-numeric string key prevents future sources from
+  -- colliding on "0" (which previously broke native_port_, exo_, vita_, and xenia_).
+  if type(id) == "string" and id ~= "" then
+    local n = id:match("^%-?%d+$")
+    if n then return n end
     return id
   end
-  return tostring(math.floor(tonumber(id) or 0))
+  local num = tonumber(id)
+  if num then return tostring(math.floor(num)) end
+  pcall(function()
+    require("plog").warn("store", "to_schema_key: invalid schema key (" .. tostring(type(id)) .. "), falling back to 0")
+  end)
+  return "0"
 end
 
 function M.get_schema(native_appid)
@@ -196,6 +203,16 @@ function M.get_state(shortcut_appid, native_appid)
   end
 
   local schema = schema_id and s.schemas[to_schema_key(schema_id)] or nil
+  if schema_id and not schema and sc and sc.schema_appid then
+    local tk = sc_key .. ":" .. tostring(schema_id)
+    if not missing_schema_told[tk] then
+      missing_schema_told[tk] = true
+      pcall(function()
+        require("plog").warn("store", string.format("get_state: missing schema for shortcut=%s schema_key=%s source=%s",
+          sc_key, tostring(to_schema_key(schema_id)), tostring(sc.source)))
+      end)
+    end
+  end
   return {
     schema = schema,
     unlocks = sc and sc.unlocks or {},
@@ -259,6 +276,95 @@ function M.set_rarity(shortcut_appid, by_id, source)
     v = M.RARITY_MATCHER }
   save_deferrable()
   return n
+end
+
+local function norm_ach_name(s)
+  return tostring(s or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+end
+
+--- Shortcuts whose achievement list was hand-linked from Exophase (`source == "exophase"`). Disk only.
+function M.exophase_wanted()
+  local s = load()
+  local out = {}
+  for key, sc in pairs(s.shortcuts or {}) do
+    local appid = tonumber(key)
+    if appid and type(sc) == "table" and sc.source == "exophase" and sc.schema_appid then
+      local schema = s.schemas[to_schema_key(sc.schema_appid)]
+      if type(schema) == "table" and type(schema.exophase_url) == "string" and type(schema.achievements) == "table" and #schema.achievements > 0 then
+        local list = {}
+        for _, a in ipairs(schema.achievements) do
+          list[#list + 1] = { id = tostring(a.id), name = tostring(a.name or "") }
+        end
+        out[#out + 1] = {
+          appid = appid,
+          title = tostring(schema.title or ""),
+          platform = type(schema.platform) == "string" and schema.platform or nil,
+          exophase_url = schema.exophase_url,
+          slug = schema.exophase_url:match("/game/([^/]+)/") or tostring(sc.schema_appid):gsub("^exo_", ""),
+          achievements = list,
+        }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.appid < b.appid end)
+  return out
+end
+
+--- Updates unlocks on a hand-linked Exophase shortcut from a provider's unlock map (`{ [id] = unix_time }`).
+--- Matches by achievement id first, and falls back to normalized achievement name when `items` (`{ { id, name } }`)
+--- are supplied (e.g. Xbox Live numeric IDs mapped onto an Exophase schema). Returns matched_count, new_ids; or nil, why.
+function M.set_exophase_unlocks(shortcut_appid, raw_unlocks, items)
+  local s = load()
+  local sc_key = tostring(math.floor(tonumber(shortcut_appid) or 0))
+  local sc = s.shortcuts[sc_key]
+  if not sc or sc.source ~= "exophase" then return nil, "not an exophase link" end
+  local schema = sc.schema_appid and s.schemas[to_schema_key(sc.schema_appid)] or nil
+  if not schema or type(schema.achievements) ~= "table" then return nil, "no stored set" end
+  if type(raw_unlocks) ~= "table" then return nil, "no unlocks" end
+
+  local by_id, by_name = {}, {}
+  for _, a in ipairs(schema.achievements) do
+    local aid = tostring(a.id)
+    by_id[aid] = aid
+    local nn = norm_ach_name(a.name)
+    if nn ~= "" and not by_name[nn] then by_name[nn] = aid end
+  end
+
+  local item_name = {}
+  for _, it in ipairs(type(items) == "table" and items or {}) do
+    if type(it) == "table" and it.id ~= nil then
+      item_name[tostring(it.id)] = norm_ach_name(it.name)
+    end
+  end
+
+  local next_unlocks = {}
+  local matched = 0
+  for k, v in pairs(raw_unlocks) do
+    local t = type(v) == "table" and v.unlocked_time or v
+    local ts = tonumber(t) or 0
+    local kid = tostring(k)
+    local target_id = by_id[kid]
+    if not target_id and item_name[kid] and item_name[kid] ~= "" then
+      target_id = by_name[item_name[kid]]
+    end
+    if target_id then
+      next_unlocks[target_id] = { unlocked_time = ts }
+      matched = matched + 1
+    end
+  end
+
+  local before = type(sc.unlocks) == "table" and sc.unlocks or {}
+  local new_ids = {}
+  for id in pairs(next_unlocks) do
+    if not before[id] then new_ids[#new_ids + 1] = id end
+  end
+  table.sort(new_ids)
+
+  if not M.same(before, next_unlocks) then
+    sc.unlocks = next_unlocks
+    save_deferrable()
+  end
+  return matched, new_ids
 end
 
 --- Points a shortcut's Steam binding at another Steam game (or at none, nid 0). The unlocks belong to the game they

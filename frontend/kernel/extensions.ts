@@ -183,6 +183,15 @@ export interface SummaryProvider {
     getContributions?(context: AppContext): Promise<SummaryContribution[]>;
 }
 
+export interface ExophaseLinkedSet {
+    appid: number;
+    title: string;
+    platform?: string;
+    exophaseUrl: string;
+    slug: string;
+    achievements: Array<{ id: string; name: string }>;
+}
+
 export interface SteamCartridgesAPI {
     readonly version: string;
     registerAchievementProvider(provider: AchievementSourceProvider): () => void;
@@ -222,6 +231,14 @@ export interface SteamCartridgesAPI {
      * per-grade defaults stay.
      */
     reportAchievementRarity(appid: number, rarity: Record<string, number>, opts: ReportOptions): Promise<{ ok: boolean; written: number }>;
+    /** Hand-linked Exophase shortcuts (`source === "exophase"`). Disk only; empty list when none. */
+    listExophaseLinkedSets(): Promise<ExophaseLinkedSet[]>;
+    /** Updates unlocks on a hand-linked Exophase shortcut from a provider. */
+    reportExophaseUnlocks(
+        appid: number,
+        unlocks: Record<string, number>,
+        opts: ReportOptions & { via?: string; items?: Array<{ id: string; name: string }> },
+    ): Promise<{ ok: boolean; matched: number; new: string[] }>;
 }
 
 /** Where the registry hands what extensions push (index.tsx wires app/achievements and app/provided). */
@@ -234,6 +251,8 @@ export interface ExtensionSink {
     registerInstallHandler: SteamCartridgesAPI["registerInstallHandler"];
     listAchievementSetsForRarity: SteamCartridgesAPI["listAchievementSetsForRarity"];
     reportAchievementRarity: SteamCartridgesAPI["reportAchievementRarity"];
+    listExophaseLinkedSets: SteamCartridgesAPI["listExophaseLinkedSets"];
+    reportExophaseUnlocks: SteamCartridgesAPI["reportExophaseUnlocks"];
 }
 
 const NO_SINK: ExtensionSink = {
@@ -245,6 +264,8 @@ const NO_SINK: ExtensionSink = {
     registerInstallHandler: () => () => undefined,
     listAchievementSetsForRarity: async () => [],
     reportAchievementRarity: async () => ({ ok: false, written: 0 }),
+    listExophaseLinkedSets: async () => [],
+    reportExophaseUnlocks: async () => ({ ok: false, matched: 0, new: [] }),
 };
 
 export interface RegistryOptions {
@@ -378,6 +399,12 @@ export function createExtensionRegistry(sink: Partial<ExtensionSink> = {}, opts:
         },
         reportAchievementRarity(appid, rarity, opts) {
             return guarded("reportAchievementRarity", [appid, rarity && typeof rarity === "object" ? rarity : {}, opts]);
+        },
+        listExophaseLinkedSets() {
+            return guarded("listExophaseLinkedSets", []);
+        },
+        reportExophaseUnlocks(appid, unlocks, opts) {
+            return guarded("reportExophaseUnlocks", [appid, unlocks && typeof unlocks === "object" ? unlocks : {}, opts]);
         },
         reportInstallState(appid, state, opts) {
             return guarded("reportInstallState", [appid, state, opts]);

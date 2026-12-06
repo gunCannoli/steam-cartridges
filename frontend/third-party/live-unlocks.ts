@@ -13,8 +13,22 @@ import { onLaunched, onQuit } from "./lifecycle";
 import { reportSet } from "./ach-icons";
 import { storesOn } from "./settings/current";
 
+interface ExophaseLinkedSet {
+    appid: number;
+    title: string;
+    platform?: string;
+    exophaseUrl: string;
+    slug: string;
+}
+
 interface CoreSetApi {
     reportAchievementSet?(appid: number, set: unknown, opts: { providerId: string }): Promise<{ ok: boolean; new: string[] }>;
+    listExophaseLinkedSets?(): Promise<ExophaseLinkedSet[]>;
+    reportExophaseUnlocks?(
+        appid: number,
+        unlocks: Record<string, number>,
+        opts: { providerId: string; via?: string; items?: Array<{ id: string; name: string }> },
+    ): Promise<{ ok: boolean; matched: number; new: string[] }>;
     onAppViewed?(cb: (ctx: { appid: number }) => void): () => void;
 }
 
@@ -33,6 +47,7 @@ interface ExophaseEntry {
 
 /** Shortcuts currently known to be receiving achievements from Exophase. */
 const exophaseApps = new Map<number, ExophaseEntry>();
+const linkedExophaseApps = new Map<number, { set: ExophaseLinkedSet; lastPulledAt: number }>();
 const activePolls = new Map<number, ReturnType<typeof setInterval>>();
 const quitRetries = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -183,6 +198,62 @@ export function storeSignedIn(store: AchievementStore): void {
     if (wired) void pushMore(wired.core, wired.providerId, store);
 }
 
+/** Pull and push unlocks for hand-linked Exophase shortcuts (via Exophase profile or Xbox Live fallback). */
+async function pullLinkedExophase(core: CoreSetApi, providerId: string, onlyAppid?: number): Promise<void> {
+    if (typeof core.listExophaseLinkedSets !== "function" || typeof core.reportExophaseUnlocks !== "function") return;
+    const raw = await core.listExophaseLinkedSets().catch(() => []);
+    const sets = Array.isArray(raw) ? raw : [];
+    if (onlyAppid === undefined) {
+        linkedExophaseApps.clear();
+        for (const s of sets) {
+            const id = toUnsigned(s?.appid);
+            if (id) linkedExophaseApps.set(id, { set: s, lastPulledAt: 0 });
+        }
+    }
+    const onlyId = onlyAppid !== undefined ? toUnsigned(onlyAppid) : undefined;
+    const targets = onlyId !== undefined
+        ? sets.filter((s) => toUnsigned(s?.appid) === onlyId)
+        : sets;
+    if (targets.length === 0) return;
+
+    let okCount = 0;
+    let totalMatched = 0;
+    let failed = 0;
+    let lastReason = "";
+    for (const s of targets) {
+        const res = await backend.storeExophaseLinkedUnlocks({
+            exophase_url: s.exophaseUrl,
+            slug: s.slug,
+            title: s.title,
+            ...(s.platform ? { platform: s.platform } : {}),
+        }).catch(() => undefined);
+        const sid = toUnsigned(s.appid) ?? 0;
+        const existing = linkedExophaseApps.get(sid);
+        if (existing) existing.lastPulledAt = Date.now();
+        else if (sid) linkedExophaseApps.set(sid, { set: s, lastPulledAt: Date.now() });
+        if (res?.ok && res.unlocks) {
+            const rep = await core.reportExophaseUnlocks(s.appid, res.unlocks, {
+                providerId,
+                via: res.via,
+                items: Array.isArray(res.achievements) ? res.achievements : undefined,
+            }).catch(() => undefined);
+            if (rep?.ok) {
+                okCount++;
+                totalMatched += rep.matched ?? 0;
+            } else {
+                failed++;
+                lastReason = "core-report-failed";
+            }
+        } else {
+            failed++;
+            lastReason = res?.reason ?? "unavailable";
+        }
+    }
+    const msg = `[exophase:linked] sets=${targets.length} ok=${okCount} matched=${totalMatched} failed=${failed}${lastReason ? ` last=${lastReason}` : ""}`;
+    if (okCount > 0 || failed > 0) logger.note(msg);
+    else logger.info(msg);
+}
+
 /** Exophase profile was just connected: push all more-store achievements that can use it now. */
 export function exophaseConnected(): void {
     if (!wired) return;
@@ -190,6 +261,7 @@ export function exophaseConnected(): void {
     void achievementStores().then(async ({ stores }) => {
         for (const store of stores) await pushMore(core, providerId, store);
     });
+    void pullLinkedExophase(core, providerId);
 }
 
 /** Wire the pushes, in-game Exophase polling, quit retries, and page-view freshness. */
@@ -239,11 +311,24 @@ export function installLiveUnlocks(core: CoreSetApi, providerId: string): void {
                 if (Array.isArray(r?.appids) && r.appids.includes(appid)) await pushMore(core, providerId, store, appid);
             }
         });
+        if (linkedExophaseApps.has(appid)) {
+            void pullLinkedExophase(core, providerId, appid);
+            cancelQuitRetry(appid);
+            const retry = setTimeout(() => {
+                quitRetries.delete(appid);
+                void pullLinkedExophase(core, providerId, appid);
+            }, EXOPHASE_QUIT_RETRY_MS);
+            quitRetries.set(appid, retry);
+        }
     });
 
     core.onAppViewed?.((ctx) => {
         const appid = toUnsigned(ctx?.appid) ?? 0;
         if (!appid) return;
+        const linked = linkedExophaseApps.get(appid);
+        if (linked && Date.now() - linked.lastPulledAt >= EXOPHASE_VIEW_TTL_MS) {
+            void pullLinkedExophase(core, providerId, appid);
+        }
         const entry = exophaseApps.get(appid);
         if (!entry) return;
         if (entry.store === "xbox" || entry.store === "epic") return; // push.ts already handles page-view refresh for xbox/epic
@@ -253,7 +338,11 @@ export function installLiveUnlocks(core: CoreSetApi, providerId: string): void {
         });
     });
 
-    void achievementStores().then(async ({ stores }) => {
+    void achievementStores().then(async ({ stores, exophase }) => {
+        const acc = await backend.storeAccounts().catch(() => undefined);
+        const svcs = Array.isArray(acc?.exophase?.services) ? acc.exophase.services : [];
+        logger.note(`[exophase] startup configured=${exophase} services=${svcs.length > 0 ? svcs.join(",") : "none"} xbox=${acc?.xbox?.signed_in === true}`);
         for (const store of stores) await pushMore(core, providerId, store);
+        await pullLinkedExophase(core, providerId);
     });
 }

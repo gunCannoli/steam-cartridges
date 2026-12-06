@@ -39,4 +39,29 @@ end
 M.ListRaritySets = method("ListRaritySets", M.list_sets)
 M.SetAchievementRarity = method("SetAchievementRarity", M.set_rarity)
 
+--- Hand-linked Exophase shortcuts (`source == "exophase"`). Disk only.
+function M.list_exophase_sets(_)
+  local sets = store.exophase_wanted()
+  local out = {}
+  for i = 1, math.min(#sets, M.MAX_SETS) do out[i] = sets[i] end
+  return { ok = true, sets = out, total = #sets }
+end
+
+--- Updates unlocks on a hand-linked Exophase shortcut from a provider (Exophase public profile or Xbox Live fallback).
+function M.report_exophase_unlocks(data)
+  local appid = tonumber(data and data.appid)
+  if not appid or appid < 0x80000000 then return { error = "not a shortcut appid" } end
+  if type(data.unlocks) ~= "table" then return { error = "no unlocks" } end
+  local provider = tostring(data.provider or "provider"):gsub("[^%w%-_]", ""):sub(1, 32)
+  local via = tostring(data.via or provider):gsub("[^%w%-_]", ""):sub(1, 32)
+  local matched, new_ids = store.set_exophase_unlocks(appid, data.unlocks, data.items)
+  if not matched then return { error = new_ids } end
+  require("logger"):info(string.format("[exophase:unlocks] appid=%d provider=%s via=%s matched=%d new=%d",
+    appid, provider, via, matched, #new_ids))
+  return { ok = true, matched = matched, new = new_ids, part = require("ach_service").local_part(appid) }
+end
+
+M.ListExophaseLinkedSets = method("ListExophaseLinkedSets", M.list_exophase_sets)
+M.ReportExophaseUnlocks  = method("ReportExophaseUnlocks", M.report_exophase_unlocks)
+
 return M

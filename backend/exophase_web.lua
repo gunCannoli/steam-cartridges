@@ -604,4 +604,102 @@ function M.achievements(store, title)
   }
 end
 
+local function env_candidates(platform, slug, services_raw)
+  local envs, seen = {}, {}
+  local function add(e)
+    if type(e) == "string" and e ~= "" and not seen[e] then seen[e] = true; envs[#envs + 1] = e end
+  end
+  local p = tostring(platform or ""):lower()
+  local s = tostring(slug or ""):lower()
+  if p:find("xbox", 1, true) or s:find("%-xbox") then add("xbox") end
+  if p:find("ps3", 1, true) or p:find("ps4", 1, true) or p:find("ps5", 1, true) or p:find("vita", 1, true) or p:find("psn", 1, true)
+    or s:find("%-ps[345]") or s:find("%-psn") or s:find("%-vita") then add("psn") end
+  if p:find("steam", 1, true) or s:find("%-steam") then add("steam") end
+  if p:find("gog", 1, true) or s:find("%-gog") then add("gog") end
+  if p:find("epic", 1, true) or s:find("%-epic") then add("epic") end
+  if p:find("ea", 1, true) or p:find("origin", 1, true) or s:find("%-origin") or s:find("%-ea") then add("origin") end
+  if p:find("ubisoft", 1, true) or p:find("uplay", 1, true) or s:find("%-ubisoft") or s:find("%-uplay") then add("ubisoft") end
+  if p:find("battle", 1, true) or p:find("blizzard", 1, true) or s:find("%-blizzard") then add("blizzard") end
+  if p:find("retro", 1, true) or s:find("%-retro") then add("retro") end
+  if p:find("android", 1, true) or s:find("%-android") then add("android") end
+  if p:find("apple", 1, true) or p:find("ios", 1, true) or s:find("%-apple") or s:find("%-ios") then add("apple") end
+  for svc in tostring(services_raw or ""):gmatch("[^,]+") do
+    add(svc:lower():match("^%s*(.-)%s*$"))
+  end
+  return envs
+end
+
+--- Fetch earned unlocks for a hand-linked Exophase game (`{ exophase_url, slug, title, platform }`) from the user's
+--- public Exophase profile. Matches by exact endpoint_awards/slug first, then falls back to title match.
+function M.unlocks_for_linked(req)
+  local pid = stored("exophase_profile_id")
+  if not pid or not pid:match("^%d+$") then
+    return nil, "not configured"
+  end
+  local url = tostring(req and req.exophase_url or ""):gsub("#.*$", ""):gsub("/+$", "")
+  local slug = tostring(req and req.slug or ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if slug == "" and url ~= "" then slug = url:match("/game/([^/]+)") or "" end
+  local title = tostring(req and req.title or "")
+  local envs = env_candidates(req and req.platform, slug, stored("exophase_services"))
+  if #envs == 0 then
+    return nil, "no candidate environments"
+  end
+
+  local game, how = nil, nil
+  local total_candidates, last_err = 0, nil
+  for _, env in ipairs(envs) do
+    local list, err = fetch_env_games(pid, env)
+    if err then last_err = err end
+    if list and #list > 0 then
+      total_candidates = total_candidates + #list
+      if slug ~= "" then
+        local needle = "/game/" .. slug:lower() .. "/"
+        for _, g in ipairs(list) do
+          local ep = tostring(g.endpoint_awards or ""):lower()
+          if ep ~= "" and (ep:find(needle, 1, true) or ep:gsub("/+$", "") == url:lower()) then
+            game, how = g, "slug"
+            break
+          end
+        end
+      end
+      if not game and title ~= "" then
+        local m, mhow = M.match_game(list, title)
+        if m then game, how = m, mhow end
+      end
+      if game then break end
+    end
+  end
+
+  if not game then
+    logger:info(string.format("[store:exophase] linked ok=false reason=%s envs=%s candidates=%d err=%s",
+      total_candidates == 0 and (last_err and "games-fetch-failed" or "no-games-on-profile") or "no-match",
+      table.concat(envs, ","), total_candidates, clean_err(last_err)))
+    return nil, last_err or "not on profile"
+  end
+
+  if not (game.master_playerid and game.master_playerid > 0) then
+    logger:warn("[store:exophase] linked ok=false reason=no-master-playerid")
+    return nil, "no-master-playerid"
+  end
+
+  local eurl = string.format(M.EARNED_URL, tostring(game.master_playerid), tostring(game.master_id))
+  local eres, eerr = get(eurl)
+  local estatus = eres and tonumber(eres.status) or 0
+  local ebody = eres and type(eres.body) == "string" and eres.body or ""
+  local ecf = is_cloudflare(ebody)
+  local edoc = estatus == 200 and decode(eres) or nil
+  local parsed = edoc and M.parse_earned(edoc) or nil
+  if not parsed then
+    logger:warn(string.format("[store:exophase] linked earned ok=false status=%d err=%s cloudflare=%s json=%s bytes=%d",
+      estatus, clean_err(eerr), tostring(ecf), tostring(edoc ~= nil), #ebody))
+    return nil, eerr or (ecf and "cloudflare") or "earned"
+  end
+
+  local unlocked_count = 0
+  for _ in pairs(parsed) do unlocked_count = unlocked_count + 1 end
+  logger:info(string.format("[store:exophase] linked ok=true match=%s env=%s unlocked=%d",
+    tostring(how), tostring(game.environment), unlocked_count))
+  return { ok = true, via = "exophase", unlocks = parsed, match = how, unlocked = unlocked_count }
+end
+
 return M

@@ -114,8 +114,10 @@ ForgetProvidedGame  = PROVIDED_RPC.ForgetProvidedGame
 FetchProvidedArt    = PROVIDED_RPC.FetchProvidedArt
 ProvideAchievements = PROVIDED_RPC.ProvideAchievements
 -- Rarity for emulator trophy lists from an extension (ADR-0123, core API 1.4.0: Exophase in steam-cartridges-third-party).
-ListRaritySets       = RARITY_RPC.ListRaritySets
-SetAchievementRarity = RARITY_RPC.SetAchievementRarity
+ListRaritySets         = RARITY_RPC.ListRaritySets
+SetAchievementRarity   = RARITY_RPC.SetAchievementRarity
+ListExophaseLinkedSets = RARITY_RPC.ListExophaseLinkedSets
+ReportExophaseUnlocks  = RARITY_RPC.ReportExophaseUnlocks
 
 -- Achievement packs (ADR-0081, ADR-0083): the Game Data editor's achievements block.
 AchievementPacksList    = PACKS_RPC.AchievementPacksList
@@ -167,6 +169,7 @@ ExophaseClearUser          = STORE_MODULES_RPC.ExophaseClearUser
 ExophaseRarity             = STORE_MODULES_RPC.ExophaseRarity
 StoreEaAchievements        = STORE_MODULES_RPC.StoreEaAchievements
 StoreBattlenetAchievements = STORE_MODULES_RPC.StoreBattlenetAchievements
+StoreExophaseLinkedUnlocks = STORE_MODULES_RPC.StoreExophaseLinkedUnlocks
 StoreMoreShortcuts         = STORE_MODULES_RPC.StoreMoreShortcuts
 StoreLogReport             = STORE_MODULES_RPC.StoreLogReport
 StoreLogLine               = STORE_MODULES_RPC.StoreLogLine

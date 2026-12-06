@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.1-beta] - 2026-12-06
+
+### Fixed
+
+- **Exophase-linked games overwriting each other on restart**: linked Exophase achievement lists (`exo_<slug>`), as well as Vita3K (`vita_`) and Xenia (`xenia_`) schemas, no longer collapse to the same storage key on save/reload, so each linked game keeps its own achievement list across Steam restarts.
+- **Unlocks for hand-linked Exophase games**: shortcuts linked to an Exophase page now poll unlocks from your configured Exophase profile (matching by game page or title) and fall back to your signed-in Xbox Live account when the linked game is an Xbox title.
+- **Diagnostic logging**: added `[store]`, `[ach]`, `[exophase:unlocks]`, and `[exophase:linked]` log lines for missing/invalid schema keys, failing achievement sources, and Exophase profile/unlock sync state.
+
 ## [0.8.0-beta] - 2026-12-05
 
 ### Added

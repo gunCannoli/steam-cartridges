@@ -89,6 +89,8 @@ export const backend = {
     callBackend<{ ok: boolean; rarity?: Record<string, number>; matched?: number; total?: number; cached?: boolean; reason?: string }>("ExophaseRarity", req),
   storeEaAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreEaAchievements", { appid }),
   storeBattlenetAchievements: (appid: number) => callBackend<{ set?: unknown; reason?: string }>("StoreBattlenetAchievements", { appid }),
+  storeExophaseLinkedUnlocks: (req: { exophase_url: string; slug: string; title: string; platform?: string }) =>
+    callBackend<{ ok: boolean; via?: string; unlocks?: Record<string, number>; achievements?: Array<{ id: string; name: string }>; reason?: string }>("StoreExophaseLinkedUnlocks", req),
   storeMoreShortcuts: (id: string) => callBackend<{ appids: number[] }>("StoreMoreShortcuts", { id }),
   /** Phase 12: the tester report (counts, yes/no, statuses, this session's tagged log lines). */
   /** Writes the [report] block (full: at start-up) or the settings line (a change) into the plugin's log file. */

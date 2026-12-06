@@ -81,13 +81,15 @@ local function persist_port(appid, res, err)
 end
 
 --- A list the user linked by hand on the Cartridge page from an Exophase game page (ADR-0122 phase 2): it wins over every
---- detected source until another choice replaces it. Kept as stored (the page changes rarely; Link again to read it anew).
+--- detected source until another choice replaces it. Unlocks are populated by an extension (e.g. steam-cartridges-third-party)
+--- via ReportExophaseUnlocks when available.
 local function exophase_link(appid)
   local st = store.get_state(appid)
   if st and st.source == "exophase" and type(st.schema) == "table" and type(st.schema.exophase_url) == "string" then return st end
   return nil
 end
 
+local exophase_resolved_told = {}
 local SOURCES = {
   {
     name = "exophase",
@@ -100,9 +102,20 @@ local SOURCES = {
       if M.exophase_icons_due(st.schema) then
         local made, failed = M.exophase_icons(st.schema)
         store.save_schema_and_sync(appid, st.schema_appid, st.schema, st.unlocks or {}, "exophase")
-        require("plog").event("ach", string.format("Exophase icons batch: made=%d failed=%d left=%s", made, failed, tostring(M.exophase_icons_due(st.schema))))
+        require("plog").event("ach", string.format("Exophase icons batch: appid=%s made=%d failed=%d left=%s", tostring(appid), made, failed, tostring(M.exophase_icons_due(st.schema))))
       end
-      return { schema = st.schema, unlocks = st.unlocks or {} }
+      local unlocks = st.unlocks or {}
+      local ucount = 0
+      for _ in pairs(unlocks) do ucount = ucount + 1 end
+      local tk = tostring(appid) .. ":" .. tostring(st.schema_appid) .. ":" .. tostring(ucount)
+      if not exophase_resolved_told[tk] then
+        exophase_resolved_told[tk] = true
+        pcall(function()
+          require("plog").event("ach", string.format("Exophase link resolved: appid=%s key=%s awards=%d unlocks=%d",
+            tostring(appid), tostring(st.schema_appid), #(st.schema.achievements or {}), ucount))
+        end)
+      end
+      return { schema = st.schema, unlocks = unlocks }
     end,
   },
   {
@@ -229,7 +242,7 @@ function M._resolve(appid, ctx)
   end
   local entry = (M.deps.entry or default_entry)(appid)
 
-  local asked, last_err = false, nil
+  local asked, last_err, last_source = false, nil, nil
   for _, source in ipairs(SOURCES) do
     local okS, supported = pcall(source.supports, ctx, entry)
     if okS and supported and not (ctx.local_only and source.network) then
@@ -243,7 +256,8 @@ function M._resolve(appid, ctx)
           checkedAt = now_ms(),
         }, res
       end
-      last_err = (okF and (err or (res and res.error))) or (not okF and tostring(res)) or last_err
+      local ferr = (okF and (err or (res and res.error))) or (not okF and tostring(res))
+      if ferr then last_err, last_source = ferr, source.name end
     end
   end
 
@@ -261,7 +275,8 @@ function M._resolve(appid, ctx)
     tell_once(appid, "unsupported", why)
     return { status = "unsupported", message = why, checkedAt = now_ms() }, nil
   end
-  tell_once(appid, "error", last_err or "no source returned a schema")
+  local err_detail = (last_source and (last_source .. ": ") or "") .. tostring(last_err or "no source returned a schema")
+  tell_once(appid, "error", err_detail)
   return { status = "error", message = tostring(last_err or "no source returned a schema"), checkedAt = now_ms() }, nil
 end
 
@@ -550,7 +565,8 @@ function M.set_source(s_appid, source, target)
     local key, schema, made, failed = M.exophase_schema(page)
     store.save_schema_and_sync(s_appid, key, schema, {}, "exophase")
     require("fresh_policy").touch(s_appid, "achievements", now_ms())
-    require("plog").event("ach", string.format("Exophase list linked by hand: awards=%d icons made=%d failed=%d left=%s", schema.total, made, failed, tostring(M.exophase_icons_due(schema))))
+    require("plog").event("ach", string.format("Exophase list linked by hand: appid=%s key=%s awards=%d icons made=%d failed=%d left=%s",
+      tostring(s_appid), tostring(key), schema.total, made, failed, tostring(M.exophase_icons_due(schema))))
     return { ok = true, source = "exophase", title = schema.title, total = schema.total, platform = schema.platform }
   elseif source == "steam" then
     return { error = "a Steam achievement list is a visual list only and cannot be unlocked in a custom game: use RetroAchievements or an achievement pack" }

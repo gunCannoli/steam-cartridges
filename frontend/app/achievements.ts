@@ -15,7 +15,7 @@ import { canonicalAchievementId } from "../domain/achievement-ids.ts";
 const POLL_MS = 2000;
 
 export interface AchievementsDeps {
-    backend: Pick<typeof Backend, "ensureFresh" | "checkUnlocks" | "unlockAchievement" | "resetAchievements" | "resetAchievementSources" | "steamStoreGetMapping" | "getAllRecords" | "provideAchievements" | "listRaritySets" | "setAchievementRarity">;
+    backend: Pick<typeof Backend, "ensureFresh" | "checkUnlocks" | "unlockAchievement" | "resetAchievements" | "resetAchievementSources" | "steamStoreGetMapping" | "getAllRecords" | "provideAchievements" | "listRaritySets" | "setAchievementRarity" | "listExophaseLinkedSets" | "reportExophaseUnlocks">;
     records: RecordStore;
     bus: EventBus;
     /** Creates the base record if the appid has none yet (app/records.ts ensureBase). */
@@ -69,6 +69,14 @@ export interface AchievementsService {
     raritySets(): Promise<RaritySet[]>;
     /** ADR-0123: an extension's rarity for one of them, written to disk and into the record. */
     ingestRarity(appid: number, rarity: Record<string, number>, opts: ReportOptions): Promise<{ ok: boolean; written: number }>;
+    /** Hand-linked Exophase shortcuts (`source === "exophase"`). Disk only. */
+    exophaseLinkedSets(): Promise<Array<{ appid: number; title: string; platform?: string; exophaseUrl: string; slug: string; achievements: Array<{ id: string; name: string }> }>>;
+    /** Updates unlocks on a hand-linked Exophase shortcut from a provider. */
+    ingestExophaseUnlocks(
+        appid: number,
+        unlocks: Record<string, number>,
+        opts: ReportOptions & { via?: string; items?: Array<{ id: string; name: string }> },
+    ): Promise<{ ok: boolean; matched: number; new: string[] }>;
     /** What an extension is told about a shortcut: exe, launch options, mapped app, schema ids. */
     context(appid: ShortcutId): Promise<AppContext>;
     /**
@@ -392,6 +400,66 @@ export function createAchievements(deps: AchievementsDeps): AchievementsService 
                 deps.records.update(id, { achievements: res.part });
             }
             return { ok: true, written: Number(res.written) || 0 };
+        },
+        async exophaseLinkedSets() {
+            const res = await deps.backend.listExophaseLinkedSets({ lane: "background" });
+            const out: Array<{ appid: number; title: string; platform?: string; exophaseUrl: string; slug: string; achievements: Array<{ id: string; name: string }> }> = [];
+            for (const raw of asList<any>(res?.sets)) {
+                const appid = toShortcutId(Number(raw?.appid));
+                if (appid === undefined || typeof raw?.exophase_url !== "string") continue;
+                const achievements = asList<any>(raw?.achievements)
+                    .map((a) => ({ id: String(a?.id ?? ""), name: String(a?.name ?? "") }))
+                    .filter((a) => a.id !== "");
+                if (achievements.length === 0) continue;
+                out.push({
+                    appid,
+                    title: String(raw?.title ?? ""),
+                    ...(typeof raw?.platform === "string" && raw.platform ? { platform: raw.platform } : {}),
+                    exophaseUrl: raw.exophase_url,
+                    slug: String(raw?.slug ?? ""),
+                    achievements,
+                });
+            }
+            return out;
+        },
+        async ingestExophaseUnlocks(appid, unlocks, opts) {
+            const id = toShortcutId(Number(appid));
+            if (id === undefined || !unlocks || typeof unlocks !== "object") return { ok: false, matched: 0, new: [] };
+            const clean: Record<string, number> = {};
+            for (const [k, v] of Object.entries(unlocks)) {
+                const n = Number(v);
+                if (Number.isFinite(n) && n >= 0) clean[String(k)] = n;
+            }
+            const res = await deps.backend.reportExophaseUnlocks(id, clean, opts?.providerId ?? "provider", {
+                lane: "background",
+                via: opts?.via,
+                items: Array.isArray(opts?.items) ? opts.items : undefined,
+            });
+            if (!res || res.error || !res.ok) return { ok: false, matched: 0, new: [] };
+            if (res.part) {
+                deps.ensureBase(id);
+                deps.records.update(id, { achievements: res.part });
+            }
+            const fresh = Array.isArray(res.new) ? res.new.map(String) : [];
+            if (fresh.length > 0 && res.part?.data?.schema?.achievements) {
+                const byId = new Map(res.part.data.schema.achievements.map((a) => [String(a.id), a]));
+                const unlocksMap = res.part.data.unlocks ?? {};
+                const items: UnlockedAchievement[] = [];
+                for (const aid of fresh) {
+                    const a = byId.get(aid);
+                    if (!a) continue;
+                    items.push({
+                        id: aid,
+                        name: a.name,
+                        description: a.description,
+                        icon: a.icon,
+                        global_pct: a.global_pct,
+                        unlockedAt: unlocksMap[aid]?.unlocked_time || Math.floor(deps.now() / 1000),
+                    });
+                }
+                deps.bus.emit("achievements.synced", { appid: id, items });
+            }
+            return { ok: true, matched: Number(res.matched) || 0, new: fresh };
         },
         ingestExternal(appid, unlocks, opts) {
             const id = toShortcutId(Number(appid));
