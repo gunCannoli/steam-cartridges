@@ -17,7 +17,9 @@ export function settingsSummary(get: (k: any) => any = setting): Record<string, 
 
 /** Start-up: the backend writes its [report] block (build, OS, every store, sign-ins) and these settings. */
 export function logReport(): void {
-    void backend.storeLogReport(settingsSummary(), true).catch(() => undefined);
+    void backend.storeLogReport(settingsSummary(), true, "base").catch(() => undefined);
+    // The per-store scans read every launcher's files (seconds on a cold start): a minute later, never in front of a page the user opens.
+    setTimeout(() => void backend.storeLogReport(settingsSummary(), true, "stores").catch(() => undefined), 60_000);
 }
 
 let lastLogged = "";

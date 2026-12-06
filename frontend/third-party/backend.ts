@@ -1,7 +1,10 @@
 import { call } from "../ports/transport";
 
+/** Calls nobody waits for: the host runs one call at a time, so a page the user opens goes first only when these are queued, not running. */
+const BACKGROUND_CALLS = new Set(["StoreLogReport", "StoreGameData", "StoreLogLine"]);
+
 async function rawCall<R>(name: string, payload: object): Promise<R> {
-  return call<R>(name, payload as Record<string, unknown>);
+  return call<R>(name, payload as Record<string, unknown>, BACKGROUND_CALLS.has(name) ? { lane: "background" } : {});
 }
 
 const failedCalls = new Set<string>();
@@ -92,7 +95,7 @@ export const backend = {
   storeIconCache: (appid: number) => callBackend<{ entries: Record<string, string> }>("StoreIconCache", { appid }),
   storeIconCachePut: (appid: number, entries: Record<string, string>) => callBackend<{ kept: number; entries?: Record<string, string> }>("StoreIconCachePut", { appid, entries }),
   storeLogLine: (level: "info" | "warn" | "error", text: string) => callBackend<{ ok: boolean }>("StoreLogLine", { level, text }),
-  storeLogReport: (settings: Record<string, boolean | number>, full: boolean) => callBackend<{ lines: number }>("StoreLogReport", { settings, full }),
+  storeLogReport: (settings: Record<string, boolean | number>, full: boolean, part?: "base" | "stores") => callBackend<{ lines: number }>("StoreLogReport", { settings, full, part }),
   /** ADR-0129: the signed-in Xbox account's PC games not installed here, for the Cartridge page's link popup only. */
   storeOwnedXbox: () => callBackend<{ games: { key: string; title: string; inLibraryAs?: string }[]; signedIn: boolean; error?: string }>("StoreOwnedXbox"),
   storeInstalledGames: (allowXbox: boolean = true, allowEpic: boolean = false, more: string[] = []) =>

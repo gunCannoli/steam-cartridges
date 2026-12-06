@@ -108,8 +108,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 - **A game that is already matched no longer keeps the Game data source on top.** The source card is first (in red) only
   when the game has no source of any kind: a Steam link, an IGDB or ScreenScraper id, or a store game.
-- **Properties › Cartridge no longer waits behind the start-up game count.** That count now runs a minute after Steam
-  starts and yields to anything you open.
+- **Properties › Cartridge no longer waits behind start-up work.** The count of games that need you, the log's per-store scan
+  lines and the stores' start-up reads now run later or behind anything you open, so the first page you open after Steam
+  starts shows its data sooner.
 - **Opening a RetroAchievements game's Properties › Cartridge page (or its page) no longer waits for its icons.** The set's
   badges were downloaded one after the other inside the page view (76 badges: 10 seconds in which nothing else in the plugin
   answered, so Game data loaded late). They now come together, 48 in about a second, and the log says so

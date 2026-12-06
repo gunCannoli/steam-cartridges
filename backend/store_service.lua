@@ -938,9 +938,20 @@ end
 --- what a tester sends). `full` (start-up): the build, the OS, every store scanned (their own `[store:<id>]` lines follow), the
 --- sign-ins as yes/no; always: the settings the frontend sends (yes/no and numbers only). Every part is already free of names,
 --- paths, tokens and ids (AGENTS rule 7). Returns the number of lines it wrote.
-function M.log_report(settings, full)
+function M.log_report(settings, full, part)
   local n = 0
   local function say(s) n = n + 1 logger:info("[report] " .. s) end
+  if full ~= false and part == "stores" then
+    -- the per-store scans, sent a minute after start (they read every launcher's files)
+    local more = M.deps.more_local or require("store_more_local")
+    for _, id in ipairs(more.IDS) do
+      local c = 0
+      pcall(function() c = #more.scan(id) end)
+      say(string.format("store %s installed=%d", id, c))
+    end
+    pcall(function() (M.deps.ea_local or require("store_ea_local")).scan() end)
+    return n
+  end
   if full ~= false then
     local pv = { name = "?", version = "?" }
     pcall(function() pv = require("plugin_version").get() end)
@@ -952,13 +963,15 @@ function M.log_report(settings, full)
       say(string.format("host os=%s flatpak=%s home=%s xdg-config=%s xdg-data=%s user-roots=%d logdir=%s log-writable=%s", tostring(h.os),
         tostring(h.flatpak), tostring(h.home), tostring(h.xdg_config), tostring(h.xdg_data), h.roots or 0, tostring(w.via), tostring(w.writable)))
     end)
-    local more = M.deps.more_local or require("store_more_local")
-    for _, id in ipairs(more.IDS) do
-      local c = 0
-      pcall(function() c = #more.scan(id) end)
-      say(string.format("store %s installed=%d", id, c))
+    if part == nil then
+      local more = M.deps.more_local or require("store_more_local")
+      for _, id in ipairs(more.IDS) do
+        local c = 0
+        pcall(function() c = #more.scan(id) end)
+        say(string.format("store %s installed=%d", id, c))
+      end
+      pcall(function() (M.deps.ea_local or require("store_ea_local")).scan() end)
     end
-    pcall(function() (M.deps.ea_local or require("store_ea_local")).scan() end)
     local acc, exo_svcs = {}, {}
     pcall(function() acc.xbox = require("xbox_live").status().signed_in == true end)
     pcall(function() acc.gog = require("gog_web").status().signed_in == true end)

@@ -163,7 +163,7 @@ RPC.StoreUbisoftAchievements = method("StoreUbisoftAchievements", function(data)
 end)
 --- { settings, full }: the [report] block of the log file (store_service.log_report), at start-up and when a setting changes.
 RPC.StoreLogReport = method("StoreLogReport", function(data)
-  return { lines = store_service.log_report(type(data.settings) == "table" and data.settings or nil, data.full ~= false) }
+  return { lines = store_service.log_report(type(data.settings) == "table" and data.settings or nil, data.full ~= false, data.part) }
 end)
 
 --- { level, text }: a warning or error the frontend raised, into the log file (the testers send that file, not Steam's console).

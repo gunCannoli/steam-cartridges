@@ -1239,7 +1239,11 @@ async function init() {
         }
     }, 30_000);
     // Automatically start background sync for un-scraped games after startup
-    features.run("background-sync", () => ingest.triggerSync(60000, "startup"));
+    // A minute after start, so it never queues in front of a page the user opens. Its own timer: triggerSync debounces, and any sync
+    // asked for in that minute would replace a 60 s one (the count line would never come).
+    features.run("background-sync", () => {
+        setTimeout(() => ingest.triggerSync(0, "startup"), 60_000);
+    });
 }
 
 export default definePlugin(() => {
