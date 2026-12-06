@@ -81,41 +81,91 @@ local function persist_port(appid, res, err)
 end
 
 --- A list the user linked by hand on the Cartridge page from an Exophase game page (ADR-0122 phase 2): it wins over every
---- detected source until another choice replaces it. Unlocks are populated by an extension (e.g. steam-cartridges-third-party)
---- via ReportExophaseUnlocks when available.
+--- detected source until another choice replaces it. The list is kept as stored (the page changes rarely; Link again to
+--- read it anew); the player's unlocks are asked for at most every EXOPHASE_UNLOCKS_S per game (exophase_unlocks.lua).
+--- A link whose list is not stored (0.8.1: the lists that shared key "0" and were cleared by the repair) is supported
+--- too: its list is read again from the page its key names.
 local function exophase_link(appid)
   local st = store.get_state(appid)
-  if st and st.source == "exophase" and type(st.schema) == "table" and type(st.schema.exophase_url) == "string" then return st end
+  if st and st.source == "exophase" and type(st.schema_appid) == "string" and st.schema_appid:match("^exo_.") then return st end
   return nil
 end
 
-local exophase_resolved_told = {}
+M.EXOPHASE_UNLOCKS_S = 10 * 60
+local exo_unlocks_at = {} -- [appid] = os.time() of the last ask this session (the first view of a session always asks)
+function M._exo_reset() exo_unlocks_at = {} end
+
+--- The list of a link that lost it, read again from its page (an Xbox/Steam/PC page is ".../achievements/", a
+--- PlayStation one ".../trophies/"). Returns the schema or nil, why.
+local function exophase_rebuild(appid, st)
+  local slug = st.schema_appid:match("^exo_(.+)$")
+  local page_fn = M.deps.exophase_page or require("exophase_rarity").page
+  local page, why
+  for _, kind in ipairs({ "achievements", "trophies" }) do
+    page, why = page_fn("https://www.exophase.com/game/" .. slug .. "/" .. kind .. "/")
+    if page then break end
+  end
+  if not page then
+    require("plog").event("ach", string.format("game %s: Exophase link's list could not be read again (%s)", tostring(appid), tostring(why)))
+    return nil, "Exophase list to read again: " .. tostring(why)
+  end
+  local key, schema, made, failed = M.exophase_schema(page)
+  store.save_schema_and_sync(appid, key, schema, st.unlocks or {}, "exophase")
+  require("plog").event("ach", string.format("game %s: Exophase link's list read again from its page: awards=%d icons made=%d failed=%d",
+    tostring(appid), schema.total, made, failed))
+  return schema
+end
+
+--- Asks for the player's unlocks of a linked list when due, and stores what changed (a new unlock is added, an older
+--- time kept; Exophase and Xbox never take one back). Returns the unlocks to answer with.
+local function exophase_poll(appid, schema_key, schema, unlocks)
+  local t = (M.deps.now or os.time)()
+  local key = tostring(appid)
+  if exo_unlocks_at[key] and t - exo_unlocks_at[key] < M.EXOPHASE_UNLOCKS_S then return unlocks end
+  exo_unlocks_at[key] = t
+  local ok, res = pcall(M.deps.exophase_unlocks or require("exophase_unlocks").fetch, schema)
+  if not ok then
+    require("plog").event("ach", string.format("game %s: Exophase link: the unlock check threw (%s)", key, tostring(res):sub(1, 120)))
+    return unlocks
+  end
+  if not res then return unlocks end -- exophase_unlocks logged why
+  local merged, added = {}, 0
+  for id, u in pairs(unlocks or {}) do merged[id] = u end
+  for id, u in pairs(res.unlocks or {}) do
+    if not merged[id] then merged[id], added = u, added + 1 end
+  end
+  if added > 0 then
+    store.save_schema_and_sync(appid, schema_key, schema, merged, "exophase")
+    require("plog").event("ach", string.format("game %s: Exophase link: %d new unlock(s) from %s", key, added, tostring(res.via)))
+  end
+  return merged
+end
+
 local SOURCES = {
   {
     name = "exophase",
     supports = function(ctx) return ctx.appid ~= nil and exophase_link(ctx.appid) ~= nil end,
-    fetch = function(appid)
+    fetch = function(appid, ctx)
       local st = exophase_link(appid)
       if not st then return nil, "no Exophase link" end
+      local schema = st.schema
+      if type(schema) ~= "table" or type(schema.exophase_url) ~= "string" then
+        if ctx and ctx.local_only then return nil, "Exophase list to read again (web)" end
+        local err
+        schema, err = exophase_rebuild(appid, st)
+        if not schema then return nil, err end
+        st = store.get_state(appid)
+      end
       -- Icons the link's save had no time for are written a batch per refresh (a save converts only a few seconds' worth:
       -- Millennium ends an RPC after 30 s, and a 37-icon list took 35 s).
-      if M.exophase_icons_due(st.schema) then
-        local made, failed = M.exophase_icons(st.schema)
-        store.save_schema_and_sync(appid, st.schema_appid, st.schema, st.unlocks or {}, "exophase")
-        require("plog").event("ach", string.format("Exophase icons batch: appid=%s made=%d failed=%d left=%s", tostring(appid), made, failed, tostring(M.exophase_icons_due(st.schema))))
+      if M.exophase_icons_due(schema) then
+        local made, failed = M.exophase_icons(schema)
+        store.save_schema_and_sync(appid, st.schema_appid, schema, st.unlocks or {}, "exophase")
+        require("plog").event("ach", string.format("game %s: Exophase icons batch: made=%d failed=%d left=%s", tostring(appid), made, failed, tostring(M.exophase_icons_due(schema))))
       end
       local unlocks = st.unlocks or {}
-      local ucount = 0
-      for _ in pairs(unlocks) do ucount = ucount + 1 end
-      local tk = tostring(appid) .. ":" .. tostring(st.schema_appid) .. ":" .. tostring(ucount)
-      if not exophase_resolved_told[tk] then
-        exophase_resolved_told[tk] = true
-        pcall(function()
-          require("plog").event("ach", string.format("Exophase link resolved: appid=%s key=%s awards=%d unlocks=%d",
-            tostring(appid), tostring(st.schema_appid), #(st.schema.achievements or {}), ucount))
-        end)
-      end
-      return { schema = st.schema, unlocks = unlocks }
+      if not (ctx and ctx.local_only) then unlocks = exophase_poll(appid, st.schema_appid, schema, unlocks) end
+      return { schema = schema, unlocks = unlocks }
     end,
   },
   {
@@ -229,7 +279,28 @@ local function tell_once(appid, status, detail)
       detail and (": " .. tostring(detail):sub(1, 160)) or "", why))
   end)
 end
-M._tell_reset = function() told = {} end
+
+local answered = {} -- [appid] = "source:list:unlocked" last told
+--- Sensor (0.8.1): which source answered a game's achievements, the list and unlock counts and the list's key kind, told
+--- when any of them changes (a game's first answer this session, a new unlock, another source). A source asked before
+--- it that had no answer is named with why. With it a report shows the whole path: what answered, with how much.
+function M.tell_answer(appid, source, schema, unlocks, tried)
+  local total = type(schema) == "table" and type(schema.achievements) == "table" and #schema.achievements or 0
+  local unlocked = 0
+  for _ in pairs(type(unlocks) == "table" and unlocks or {}) do unlocked = unlocked + 1 end
+  local sig = tostring(source) .. ":" .. total .. ":" .. unlocked
+  local k = tostring(appid)
+  if answered[k] == sig then return end
+  answered[k] = sig
+  pcall(function()
+    local st = store.get_state(appid)
+    local key = st and st.schema_appid
+    local kind = type(key) == "number" and "steam" or tostring(type(key) == "string" and (key:match("^(%a+)_") or key) or "none")
+    require("plog").event("ach", string.format("game %s: answered by %s: list=%d unlocked=%d key=%s%s", k, tostring(source), total,
+      unlocked, kind, (tried and #tried > 0) and (" (before it: " .. table.concat(tried, "; ") .. ")") or ""))
+  end)
+end
+M._tell_reset = function() told = {}; answered = {} end
 
 --- Resolve, returning the part and the raw source result (the old RPC's response shape).
 --- ctx = { native = number|nil, hardcore = boolean|nil, title = string }
@@ -242,22 +313,24 @@ function M._resolve(appid, ctx)
   end
   local entry = (M.deps.entry or default_entry)(appid)
 
-  local asked, last_err, last_source = false, nil, nil
+  local asked, last_err, tried = false, nil, {}
   for _, source in ipairs(SOURCES) do
     local okS, supported = pcall(source.supports, ctx, entry)
     if okS and supported and not (ctx.local_only and source.network) then
       asked = true
       local okF, res, err = pcall(source.fetch, appid, ctx, entry)
       if okF and type(res) == "table" and res.schema then
+        local name = (source.name == "provided" and res.source) or res.answered_by or source.name
+        M.tell_answer(appid, name, res.schema, res.unlocks, tried)
         return {
           status = "ok",
-          source = (source.name == "provided" and res.source) or res.answered_by or source.name,
+          source = name,
           data = { schema = res.schema, unlocks = res.unlocks or {} },
           checkedAt = now_ms(),
         }, res
       end
-      local ferr = (okF and (err or (res and res.error))) or (not okF and tostring(res))
-      if ferr then last_err, last_source = ferr, source.name end
+      last_err = (okF and (err or (res and res.error))) or (not okF and tostring(res)) or last_err
+      tried[#tried + 1] = source.name .. "=" .. tostring((okF and (err or (res and res.error))) or (not okF and "threw") or "no list"):sub(1, 60)
     end
   end
 
@@ -275,8 +348,7 @@ function M._resolve(appid, ctx)
     tell_once(appid, "unsupported", why)
     return { status = "unsupported", message = why, checkedAt = now_ms() }, nil
   end
-  local err_detail = (last_source and (last_source .. ": ") or "") .. tostring(last_err or "no source returned a schema")
-  tell_once(appid, "error", err_detail)
+  tell_once(appid, "error", (last_err or "no source returned a schema") .. (#tried > 1 and (" [tried: " .. table.concat(tried, "; ") .. "]") or ""))
   return { status = "error", message = tostring(last_err or "no source returned a schema"), checkedAt = now_ms() }, nil
 end
 
@@ -563,11 +635,19 @@ function M.set_source(s_appid, source, target)
     local page, why = (M.deps.exophase_page or require("exophase_rarity").page)(target)
     if not page then return { error = M.exophase_error(why) } end
     local key, schema, made, failed = M.exophase_schema(page)
-    store.save_schema_and_sync(s_appid, key, schema, {}, "exophase")
+    -- The same page linked again keeps the unlocks already found; another page starts with none.
+    local prev = store.get_state(s_appid)
+    local keep = prev and prev.source == "exophase" and prev.schema_appid == key and prev.unlocks or {}
+    store.save_schema_and_sync(s_appid, key, schema, keep, "exophase")
     require("fresh_policy").touch(s_appid, "achievements", now_ms())
-    require("plog").event("ach", string.format("Exophase list linked by hand: appid=%s key=%s awards=%d icons made=%d failed=%d left=%s",
-      tostring(s_appid), tostring(key), schema.total, made, failed, tostring(M.exophase_icons_due(schema))))
-    return { ok = true, source = "exophase", title = schema.title, total = schema.total, platform = schema.platform }
+    require("plog").event("ach", string.format("game %s: Exophase list linked by hand: awards=%d platform=%s icons made=%d failed=%d left=%s",
+      tostring(s_appid), schema.total, tostring(schema.platform), made, failed, tostring(M.exophase_icons_due(schema))))
+    -- The player's unlocks now, so the page shows them on the Link (one profile list, cached 5 min, and one earned call).
+    exo_unlocks_at[tostring(s_appid)] = nil
+    local okP, unlocks = pcall(exophase_poll, s_appid, key, schema, keep)
+    local unlocked = 0
+    for _ in pairs(okP and unlocks or {}) do unlocked = unlocked + 1 end
+    return { ok = true, source = "exophase", title = schema.title, total = schema.total, platform = schema.platform, unlocked = unlocked }
   elseif source == "steam" then
     return { error = "a Steam achievement list is a visual list only and cannot be unlocked in a custom game: use RetroAchievements or an achievement pack" }
   else

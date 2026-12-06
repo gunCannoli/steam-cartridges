@@ -446,24 +446,6 @@ export const backend = {
     setAchievementRarity(appid: number, rarity: Record<string, number>, provider: string, opts?: CallOptions) {
         return call<{ ok?: boolean; written?: number; part?: Part<AchievementSet>; error?: string }>("SetAchievementRarity", { appid, rarity, provider }, opts);
     },
-    /** Shortcuts whose achievement list was hand-linked from Exophase (a Lua empty list arrives as {}). */
-    listExophaseLinkedSets(opts?: CallOptions) {
-        return call<{ ok?: boolean; sets?: unknown; total?: number; error?: string }>("ListExophaseLinkedSets", {}, opts);
-    },
-    /** Updates unlocks on a hand-linked Exophase shortcut from a provider (Exophase profile or store fallback). */
-    reportExophaseUnlocks(
-        appid: number,
-        unlocks: Record<string, number>,
-        provider: string,
-        opts?: CallOptions & { via?: string; items?: Array<{ id: string; name: string }> },
-    ) {
-        const { via, items, ...callOpts } = opts ?? {};
-        return call<{ ok?: boolean; matched?: number; new?: string[]; part?: Part<AchievementSet>; error?: string }>(
-            "ReportExophaseUnlocks",
-            { appid, unlocks, provider, ...(via ? { via } : {}), ...(items ? { items } : {}) },
-            callOpts,
-        );
-    },
     /** Disk only: every DB record and every saved mapping (M5a); `only` (an appid) answers that one game, which a single game's page uses instead of reading the whole library. Read in pages: Read in pages: Millennium refuses an answer over 8 MB and the stored achievements carry their icons. */
     async getAllRecords(opts?: CallOptions & { only?: number }): Promise<{ records: Record<string, RecordResponse["parts"]> }> {
         const { only, ...callOpts } = opts ?? {};
@@ -581,7 +563,7 @@ export const backend = {
         });
     },
     setAchievementSource(appid: number, source: "ra" | "none" | "pack" | "exophase", target?: string | number) {
-        return call<{ ok?: boolean; error?: string; source?: string; title?: string; total?: number; game_id?: number; hash_status?: string; steam_appid?: number; pack?: string }>(
+        return call<{ ok?: boolean; error?: string; source?: string; title?: string; total?: number; unlocked?: number; game_id?: number; hash_status?: string; steam_appid?: number; pack?: string }>(
             "SetAchievementSource",
             { appid, source, target },
         );

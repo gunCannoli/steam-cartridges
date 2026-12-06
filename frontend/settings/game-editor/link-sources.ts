@@ -192,7 +192,9 @@ export function achievementSources(appid: number, packs: AchievementPackInfo[]):
         async save(choice) {
             const res = await backend.setAchievementSource(appid, "exophase", choice.key);
             if (res.error) return { error: res.error };
-            return { message: `Linked to ${res.title ?? choice.label} on Exophase (${res.total ?? 0} achievements).` };
+            // 0.8.1: the player's unlocks are read on the Link (their Exophase profile, or Xbox Live for an Xbox page).
+            const unlocked = typeof res.unlocked === "number" && res.unlocked > 0 ? `, ${res.unlocked} unlocked` : "";
+            return { message: `Linked to ${res.title ?? choice.label} on Exophase (${res.total ?? 0} achievements${unlocked}).` };
         },
     };
 

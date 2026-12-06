@@ -588,8 +588,6 @@ export function initGlobalExtensionAPI(): SteamCartridgesAPI {
         reportAchievementSet: (appid, set, opts) => achievements.ingestProvidedSet(appid, set, opts),
         listAchievementSetsForRarity: () => achievements.raritySets(),
         reportAchievementRarity: (appid, rarity, opts) => achievements.ingestRarity(appid, rarity, opts),
-        listExophaseLinkedSets: () => achievements.exophaseLinkedSets(),
-        reportExophaseUnlocks: (appid, unlocks, opts) => achievements.ingestExophaseUnlocks(appid, unlocks, opts),
         forgetGame: (appid, opts) => {
             installState.forget(appid, opts?.providerId);
             return provided.forgetGame(appid, opts);

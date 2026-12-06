@@ -32,6 +32,7 @@ local function load()
       state.version = 1
     end
   end
+  M._heal_shared_slot(state)
   return state
 end
 
@@ -137,25 +138,71 @@ local function save_deferrable()
   if deferred >= BATCH_MAX then M.flush() end
 end
 
-local missing_schema_told = {}
-function M._reset() state = nil; batching, dirty, deferred = false, false, 0; recent, last_save_ms, spaced, spaced_told = {}, nil, 0, false; missing_schema_told = {} end
+local missing_told, missing_lines = {}, 0 -- "<shortcut>:<key>" told once (get_state's sensor), at most 5 lines a session
+function M._reset() state = nil; batching, dirty, deferred = false, false, 0; recent, last_save_ms, spaced, spaced_told = {}, nil, 0, false; missing_told, missing_lines = {}, 0 end
 
 local function to_schema_key(id)
-  -- A source's own list uses a prefixed string key ("ra_<game>", "exo_<slug>", "ps3_<id>", "ps4_<id>", "vita_<id>",
-  -- "xenia_<id>", "epic_<namespace>", "xbox_<title id>", "native_port_<game>", "pack_<id>", "none"); a number (or
-  -- integer string) is a native Steam appid. Preserving every non-numeric string key prevents future sources from
-  -- colliding on "0" (which previously broke native_port_, exo_, vita_, and xenia_).
+  -- A source's own list has a prefixed string key ("ra_<game>", "exo_<slug>", "ps3_<id>", "ps4_<id>", "vita_<id>",
+  -- "xenia_<id>", "epic_<namespace>", "xbox_<title id>", "native_port_<game>", "pack_<id>", "none"); a number, or a
+  -- string of digits, is a native Steam appid. Before 0.8.1 only a fixed list of prefixes was kept and every other
+  -- string fell through to "0": "exo_", "vita_" and "xenia_" lists then shared (and overwrote) that one slot, so each
+  -- such game showed the last list written (8thhood, 2026-12-06). Every non-numeric string is now its own key; "0" is
+  -- never read or written as a list (M._heal_shared_slot clears what is left there).
   if type(id) == "string" and id ~= "" then
-    local n = id:match("^%-?%d+$")
-    if n then return n end
+    if id:match("^%d+$") then return tostring(math.floor(tonumber(id))) end
     return id
   end
-  local num = tonumber(id)
-  if num then return tostring(math.floor(num)) end
+  return tostring(math.floor(tonumber(id) or 0))
+end
+M._schema_key = to_schema_key
+
+--- Which game a list stored in the shared "0" slot belongs to, by what the list itself carries (pure): the Exophase
+--- list's icon_key / page, a Vita3K or Xenia list's id. nil when the list does not say.
+function M.slot_owner(schema)
+  if type(schema) ~= "table" then return nil end
+  if type(schema.icon_key) == "string" and schema.icon_key:match("^exo_") then return schema.icon_key end
+  if type(schema.exophase_url) == "string" then
+    local slug = schema.exophase_url:match("/game/([^/]+)/")
+    if slug then return "exo_" .. slug end
+  end
+  if type(schema.vita_npcommid) == "string" and schema.vita_npcommid ~= "" then return "vita_" .. schema.vita_npcommid end
+  if type(schema.xenia_title_id) == "string" and schema.xenia_title_id ~= "" then return "xenia_" .. schema.xenia_title_id end
+  return nil
+end
+
+--- 0.8.1 repair (once, on load, only when the "0" slot holds a list): the list goes to the game whose key it carries
+--- (when that game has none under its own key yet), and the slot is removed, so no other game shows it. Every other
+--- game that pointed at it finds no list under its own key and builds it again (an Exophase link from its page, an
+--- emulator's from its files); unlocks are never touched. One log line says what was done. Returns moved, missing.
+function M._heal_shared_slot(st)
+  local zero = st and st.schemas and st.schemas["0"]
+  if type(zero) ~= "table" then return false, 0 end
+  local owner = M.slot_owner(zero)
+  local moved = false
+  if owner and st.schemas[owner] == nil then
+    st.schemas[owner] = zero
+    moved = true
+  end
+  st.schemas["0"] = nil
+  local missing, by_source = 0, {}
+  for _, sc in pairs(st.shortcuts or {}) do
+    local key = type(sc) == "table" and sc.schema_appid
+    if type(key) == "string" and key ~= "none" and not key:match("^%d+$") and st.schemas[key] == nil then
+      missing = missing + 1
+      local src = tostring(sc.source or "?")
+      by_source[src] = (by_source[src] or 0) + 1
+    end
+  end
+  local parts = {}
+  for src, n in pairs(by_source) do parts[#parts + 1] = src .. "=" .. n end
+  table.sort(parts)
   pcall(function()
-    require("plog").warn("store", "to_schema_key: invalid schema key (" .. tostring(type(id)) .. "), falling back to 0")
+    require("plog").event("store", string.format("repair: the shared list slot \"0\" was removed (its list %s); lists to build again: %d (%s)",
+      owner and ((moved and "went to its own game, " or "was a copy, ") .. owner:match("^(%a+)_") .. " key") or "named no game",
+      missing, #parts > 0 and table.concat(parts, ", ") or "none"))
   end)
-  return "0"
+  pcall(save)
+  return moved, missing
 end
 
 function M.get_schema(native_appid)
@@ -202,14 +249,22 @@ function M.get_state(shortcut_appid, native_appid)
     }
   end
 
-  local schema = schema_id and s.schemas[to_schema_key(schema_id)] or nil
-  if schema_id and not schema and sc and sc.schema_appid then
-    local tk = sc_key .. ":" .. tostring(schema_id)
-    if not missing_schema_told[tk] then
-      missing_schema_told[tk] = true
+  local key = schema_id and to_schema_key(schema_id) or nil
+  local schema = key and key ~= "0" and s.schemas[key] or nil
+  -- Sensor (0.8.1): a shortcut bound to a source's own list that is not stored (a lost or never-written list) is told
+  -- once per game and key: the game then shows no achievements, which otherwise leaves no trace.
+  if not schema and sc and type(sc.schema_appid) == "string" and key ~= "0" then
+    local tk = sc_key .. ":" .. key
+    if not missing_told[tk] then
+      missing_told[tk] = true
+      missing_lines = missing_lines + 1
       pcall(function()
-        require("plog").warn("store", string.format("get_state: missing schema for shortcut=%s schema_key=%s source=%s",
-          sc_key, tostring(to_schema_key(schema_id)), tostring(sc.source)))
+        if missing_lines <= 5 then
+          require("plog").event("store", string.format("game %s: bound to a %s list (source=%s) that is not stored; it is built again on the next refresh",
+            sc_key, tostring(key:match("^(%a+)_") or key), tostring(sc.source)))
+        elseif missing_lines == 6 then
+          require("plog").event("store", "more games are bound to a list that is not stored (the start-up line 'achievements by source' counts them); not told one by one")
+        end
       end)
     end
   end
@@ -276,95 +331,6 @@ function M.set_rarity(shortcut_appid, by_id, source)
     v = M.RARITY_MATCHER }
   save_deferrable()
   return n
-end
-
-local function norm_ach_name(s)
-  return tostring(s or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
-end
-
---- Shortcuts whose achievement list was hand-linked from Exophase (`source == "exophase"`). Disk only.
-function M.exophase_wanted()
-  local s = load()
-  local out = {}
-  for key, sc in pairs(s.shortcuts or {}) do
-    local appid = tonumber(key)
-    if appid and type(sc) == "table" and sc.source == "exophase" and sc.schema_appid then
-      local schema = s.schemas[to_schema_key(sc.schema_appid)]
-      if type(schema) == "table" and type(schema.exophase_url) == "string" and type(schema.achievements) == "table" and #schema.achievements > 0 then
-        local list = {}
-        for _, a in ipairs(schema.achievements) do
-          list[#list + 1] = { id = tostring(a.id), name = tostring(a.name or "") }
-        end
-        out[#out + 1] = {
-          appid = appid,
-          title = tostring(schema.title or ""),
-          platform = type(schema.platform) == "string" and schema.platform or nil,
-          exophase_url = schema.exophase_url,
-          slug = schema.exophase_url:match("/game/([^/]+)/") or tostring(sc.schema_appid):gsub("^exo_", ""),
-          achievements = list,
-        }
-      end
-    end
-  end
-  table.sort(out, function(a, b) return a.appid < b.appid end)
-  return out
-end
-
---- Updates unlocks on a hand-linked Exophase shortcut from a provider's unlock map (`{ [id] = unix_time }`).
---- Matches by achievement id first, and falls back to normalized achievement name when `items` (`{ { id, name } }`)
---- are supplied (e.g. Xbox Live numeric IDs mapped onto an Exophase schema). Returns matched_count, new_ids; or nil, why.
-function M.set_exophase_unlocks(shortcut_appid, raw_unlocks, items)
-  local s = load()
-  local sc_key = tostring(math.floor(tonumber(shortcut_appid) or 0))
-  local sc = s.shortcuts[sc_key]
-  if not sc or sc.source ~= "exophase" then return nil, "not an exophase link" end
-  local schema = sc.schema_appid and s.schemas[to_schema_key(sc.schema_appid)] or nil
-  if not schema or type(schema.achievements) ~= "table" then return nil, "no stored set" end
-  if type(raw_unlocks) ~= "table" then return nil, "no unlocks" end
-
-  local by_id, by_name = {}, {}
-  for _, a in ipairs(schema.achievements) do
-    local aid = tostring(a.id)
-    by_id[aid] = aid
-    local nn = norm_ach_name(a.name)
-    if nn ~= "" and not by_name[nn] then by_name[nn] = aid end
-  end
-
-  local item_name = {}
-  for _, it in ipairs(type(items) == "table" and items or {}) do
-    if type(it) == "table" and it.id ~= nil then
-      item_name[tostring(it.id)] = norm_ach_name(it.name)
-    end
-  end
-
-  local next_unlocks = {}
-  local matched = 0
-  for k, v in pairs(raw_unlocks) do
-    local t = type(v) == "table" and v.unlocked_time or v
-    local ts = tonumber(t) or 0
-    local kid = tostring(k)
-    local target_id = by_id[kid]
-    if not target_id and item_name[kid] and item_name[kid] ~= "" then
-      target_id = by_name[item_name[kid]]
-    end
-    if target_id then
-      next_unlocks[target_id] = { unlocked_time = ts }
-      matched = matched + 1
-    end
-  end
-
-  local before = type(sc.unlocks) == "table" and sc.unlocks or {}
-  local new_ids = {}
-  for id in pairs(next_unlocks) do
-    if not before[id] then new_ids[#new_ids + 1] = id end
-  end
-  table.sort(new_ids)
-
-  if not M.same(before, next_unlocks) then
-    sc.unlocks = next_unlocks
-    save_deferrable()
-  end
-  return matched, new_ids
 end
 
 --- Points a shortcut's Steam binding at another Steam game (or at none, nid 0). The unlocks belong to the game they
@@ -474,7 +440,17 @@ function M.save_schema_and_sync(shortcut_appid, schema_id, schema, unlocks, sour
     end
   end
   if schema then
-    s.schemas[to_schema_key(schema_id)] = schema
+    local key = to_schema_key(schema_id)
+    if key == "0" then
+      -- Sensor (0.8.1): "0" is no game's list. Writing it there would show it in every game bound to 0 (the bug the
+      -- repair above clears), so it is refused and said, with which source tried.
+      pcall(function()
+        require("plog").write("WARN", string.format("[store] game %s: a %s list with no key of its own was not stored (key 0 is shared)",
+          tostring(shortcut_appid), tostring(source)))
+      end)
+    else
+      s.schemas[key] = schema
+    end
   end
   local sc_key = tostring(math.floor(tonumber(shortcut_appid) or 0))
   local sc = s.shortcuts[sc_key] or {}
@@ -518,6 +494,26 @@ function M.erase(shortcut_appid)
   s.shortcuts[sc_key] = nil
   save()
   return true
+end
+
+--- Per source, what the store holds (0.8.1, the start-up line): games, games whose list is not stored, unlocks. Counts
+--- only. Disk only. { [source] = { games, missing, unlocks } } ("steam" for a Steam-bound game, "?" for no source).
+function M.summary()
+  local s = load()
+  local out = {}
+  for _, sc in pairs(s.shortcuts) do
+    if type(sc) == "table" then
+      local key = sc.schema_appid
+      local src = sc.source or ((type(key) == "number" and key > 0) and "steam" or "?")
+      local c = out[src] or { games = 0, missing = 0, unlocks = 0 }
+      out[src] = c
+      c.games = c.games + 1
+      local k = key ~= nil and key ~= "none" and to_schema_key(key) or nil
+      if k and (k == "0" or s.schemas[k] == nil) and src ~= "none" then c.missing = c.missing + 1 end
+      for _ in pairs(type(sc.unlocks) == "table" and sc.unlocks or {}) do c.unlocks = c.unlocks + 1 end
+    end
+  end
+  return out
 end
 
 --- Every shortcut key (a string) the store holds an entry for, in no order. Disk only (ADR-0045).

@@ -136,41 +136,6 @@ end)
 RPC.StoreBattlenetAchievements = method("StoreBattlenetAchievements", function(data)
   return store_service.battlenet_achievements(tonumber(data.appid))
 end)
---- Hand-linked Exophase games: try Exophase public profile first, then fall back to Xbox Live if Xbox-linked.
-RPC.StoreExophaseLinkedUnlocks = method("StoreExophaseLinkedUnlocks", function(data)
-  local req = {
-    exophase_url = tostring(data and data.exophase_url or ""),
-    slug = tostring(data and data.slug or ""),
-    title = tostring(data and data.title or ""),
-    platform = type(data and data.platform) == "string" and data.platform or nil,
-  }
-  local exo = require("exophase_web")
-  local res, err = nil, "not configured"
-  if exo.status().configured then
-    res, err = exo.unlocks_for_linked(req)
-    if res and res.ok then return res end
-  end
-  local plat = tostring(req.platform or ""):lower()
-  local slug = req.slug:lower()
-  if plat:find("xbox", 1, true) or slug:find("%-xbox") then
-    local xbl = require("xbox_live")
-    if xbl.status().signed_in then
-      local tid = xbl.find_title_by_name(req.title)
-      if tid then
-        local xres, xerr = xbl.achievements(tid)
-        if xres and type(xres.unlocks) == "table" then
-          local unlocks = {}
-          for id, at in pairs(xres.unlocks) do unlocks[tostring(id)] = tonumber(at) or 0 end
-          return { ok = true, via = "xbox-live", unlocks = unlocks, achievements = xres.achievements }
-        end
-        err = xerr or err
-      else
-        err = "not in xbox history"
-      end
-    end
-  end
-  return { ok = false, reason = tostring(err or "unavailable") }
-end)
 
 --- Phase 11: GOG's sign-in (gog_web.lua). The panel opens `url` in a Steam browser window and sends back the page it lands on.
 RPC.GogSignInUrl = method("GogSignInUrl", function(_)

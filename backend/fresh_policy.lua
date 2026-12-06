@@ -98,7 +98,8 @@ local function ttl_for(part, info)
     end
     if part == "metadata" then return M.TTL.metadata_ok end
     if part == "achievements" then
-      if source == "retroachievements" then return M.TTL.achievements_ra end
+      -- An Exophase link's unlocks are polled like RetroAchievements' (0.8.1): a page open asks again at most this often.
+      if source == "retroachievements" or source == "exophase" then return M.TTL.achievements_ra end
       return M.TTL.achievements_ok
     end
     if part == "media" then return M.TTL.media_ok end

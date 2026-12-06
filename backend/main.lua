@@ -114,10 +114,8 @@ ForgetProvidedGame  = PROVIDED_RPC.ForgetProvidedGame
 FetchProvidedArt    = PROVIDED_RPC.FetchProvidedArt
 ProvideAchievements = PROVIDED_RPC.ProvideAchievements
 -- Rarity for emulator trophy lists from an extension (ADR-0123, core API 1.4.0: Exophase in steam-cartridges-third-party).
-ListRaritySets         = RARITY_RPC.ListRaritySets
-SetAchievementRarity   = RARITY_RPC.SetAchievementRarity
-ListExophaseLinkedSets = RARITY_RPC.ListExophaseLinkedSets
-ReportExophaseUnlocks  = RARITY_RPC.ReportExophaseUnlocks
+ListRaritySets       = RARITY_RPC.ListRaritySets
+SetAchievementRarity = RARITY_RPC.SetAchievementRarity
 
 -- Achievement packs (ADR-0081, ADR-0083): the Game Data editor's achievements block.
 AchievementPacksList    = PACKS_RPC.AchievementPacksList
@@ -169,7 +167,6 @@ ExophaseClearUser          = STORE_MODULES_RPC.ExophaseClearUser
 ExophaseRarity             = STORE_MODULES_RPC.ExophaseRarity
 StoreEaAchievements        = STORE_MODULES_RPC.StoreEaAchievements
 StoreBattlenetAchievements = STORE_MODULES_RPC.StoreBattlenetAchievements
-StoreExophaseLinkedUnlocks = STORE_MODULES_RPC.StoreExophaseLinkedUnlocks
 StoreMoreShortcuts         = STORE_MODULES_RPC.StoreMoreShortcuts
 StoreLogReport             = STORE_MODULES_RPC.StoreLogReport
 StoreLogLine               = STORE_MODULES_RPC.StoreLogLine
@@ -320,6 +317,21 @@ local function on_load()
       count(type(st) == "table" and st.mappings), count(type(st) == "table" and st.suggestions),
       count(type(st) == "table" and st.rejected), len(require("achievements_store").shortcut_keys()),
       len(require("proposals_store").keys()), count(require("choices_store").all()), len(new)))
+  end)
+
+  -- Achievements by source (0.8.1): per source, games, lists not stored (built again on their next refresh) and unlocks.
+  -- A report shows at once which sources this user's games use and whether any lost its list. Counts only.
+  pcall(function()
+    local sum = require("achievements_store").summary()
+    local names = {}
+    for src in pairs(sum) do names[#names + 1] = src end
+    table.sort(names)
+    local cells = {}
+    for _, src in ipairs(names) do
+      local c = sum[src]
+      cells[#cells + 1] = string.format("%s=%d games (%d unlocks%s)", src, c.games, c.unlocks, c.missing > 0 and (", " .. c.missing .. " list(s) missing") or "")
+    end
+    plog.event("startup", "achievements by source: " .. (#cells > 0 and table.concat(cells, ", ") or "none"))
   end)
 
   -- Stored health (freshness.json): per part, how many games last ended in error vs unsupported. Counts only.

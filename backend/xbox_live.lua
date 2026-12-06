@@ -42,10 +42,7 @@ local session = nil -- { xsts, uhs, xuid, gamertag, until_ }
 local polls = 0 -- approval polls since the last device code (the sign-in log line counts them)
 local expired = false -- Microsoft refused the stored refresh token (the panel shows "Expired" until a new sign-in)
 
-local history_cache = nil -- { at = unix, titles = { { titleId, name } } }
-local HISTORY_TTL_S = 300
-
-function M._reset() session = nil; history_cache = nil end
+function M._reset() session = nil end
 
 local function now() return (M.deps.now or os.time)() end
 local function post(url, body, opts) return (M.deps.post or require("net").post)(url, body, opts) end
@@ -379,52 +376,34 @@ function M.title_progress()
   return out
 end
 
-local function norm_title(s)
-  return tostring(s or ""):lower():gsub("[^%w%s]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+--- A title name, compared without case, marks or edition words (pure).
+function M.norm_name(s)
+  local n = tostring(s or ""):gsub("Zr", ""):gsub("94|", ""):lower():gsub("[^%w]+", " ")
+  n = n:gsub("^%s+", ""):gsub("%s+$", "")
+  for _, suf in ipairs({ "standard edition", "deluxe edition", "ultimate edition", "premium edition", "complete edition",
+    "game of the year edition", "goty", "for windows 10", "windows 10", "xbox series x s", "xbox one", "pc" }) do
+    n = n:gsub("%s+" .. suf:gsub("%s", "%%s+") .. "$", "")
+  end
+  return n
 end
 
-local function base_title(s)
-  local n = norm_title(s)
-  n = n:gsub("%s+standard edition$", ""):gsub("%s+deluxe edition$", ""):gsub("%s+ultimate edition$", "")
-       :gsub("%s+complete edition$", ""):gsub("%s+goty$", ""):gsub("%s+game of the year edition$", "")
-       :gsub("%s+xbox one$", ""):gsub("%s+xbox series xs$", ""):gsub("%s+pc$", "")
-  return n:match("^%s*(.-)%s*$") or ""
-end
-
---- Find a played Xbox titleId by game title from titlehub history (5 min cache). Returns titleId or nil, err.
-function M.find_title_by_name(title)
-  local want = norm_title(title)
-  if want == "" then return nil, "empty title" end
-  local titles = nil
-  if history_cache and (now() - history_cache.at) < HISTORY_TTL_S then
-    titles = history_cache.titles
-  else
-    local s, err = ensure_session()
-    if not s then return nil, err end
-    local url = "https://titlehub.xboxlive.com/users/xuid(" .. s.xuid .. ")/titles/titlehistory/decoration/detail"
-    local res, gerr = get(url, { source = "xbox-live", headers = xbl_headers(s, 2), timeout = 20 })
-    if not res then return nil, gerr end
-    if tonumber(res.status) ~= 200 then return nil, "HTTP " .. tostring(res.status) end
-    local body = decode(res)
-    if not body or type(body.titles) ~= "table" then return nil, "bad answer" end
-    titles = {}
-    for _, t in ipairs(body.titles) do
-      if type(t) == "table" and t.titleId and type(t.name) == "string" and t.name ~= "" then
-        titles[#titles + 1] = { titleId = tostring(t.titleId), name = t.name }
-      end
-    end
-    history_cache = { at = now(), titles = titles }
+--- The player's played title whose name is `name` (titlehub history, any device), for a list linked from another
+--- source (0.8.1, an Exophase page of an Xbox game). Returns title id, or nil and why ("not signed in", "not played").
+function M.find_title(name)
+  local want = M.norm_name(name)
+  if want == "" then return nil, "no name" end
+  local s, err = ensure_session()
+  if not s then return nil, err end
+  local url = "https://titlehub.xboxlive.com/users/xuid(" .. s.xuid .. ")/titles/titlehistory/decoration/detail"
+  local res, gerr = get(url, { source = "xbox-live", headers = xbl_headers(s, 2), timeout = 20 })
+  if not res then return nil, gerr end
+  if tonumber(res.status) ~= 200 then return nil, "HTTP " .. tostring(res.status) end
+  local body = decode(res)
+  if not body or type(body.titles) ~= "table" then return nil, "bad answer" end
+  for _, t in ipairs(body.titles) do
+    if type(t) == "table" and t.titleId and M.norm_name(t.name) == want then return tostring(t.titleId) end
   end
-  for _, t in ipairs(titles) do
-    if norm_title(t.name) == want then return t.titleId end
-  end
-  local want_base = base_title(title)
-  if want_base ~= "" then
-    for _, t in ipairs(titles) do
-      if base_title(t.name) == want_base then return t.titleId end
-    end
-  end
-  return nil, "not in xbox history"
+  return nil, "not played"
 end
 
 return M

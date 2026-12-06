@@ -11,9 +11,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ### Fixed
 
-- **Exophase-linked games overwriting each other on restart**: linked Exophase achievement lists (`exo_<slug>`), as well as Vita3K (`vita_`) and Xenia (`xenia_`) schemas, no longer collapse to the same storage key on save/reload, so each linked game keeps its own achievement list across Steam restarts.
-- **Unlocks for hand-linked Exophase games**: shortcuts linked to an Exophase page now poll unlocks from your configured Exophase profile (matching by game page or title) and fall back to your signed-in Xbox Live account when the linked game is an Xbox title.
-- **Diagnostic logging**: added `[store]`, `[ach]`, `[exophase:unlocks]`, and `[exophase:linked]` log lines for missing/invalid schema keys, failing achievement sources, and Exophase profile/unlock sync state.
+- **Games linked to Exophase showed each other's achievements after a restart.** Every list linked from an Exophase page
+  (and every Vita3K and Xenia list) was saved in one shared place, so the last one saved showed in all of them. Each now
+  has its own. Lists already mixed up are sorted out the first time Steam starts: the right game keeps its list, and the
+  others read theirs again from their Exophase page. Nothing to do on your side, and no unlock is lost.
+- **A game linked to an Exophase page showed its achievements but none unlocked.** Your unlocks are now read when you
+  press Link (the window says how many) and again every 10 minutes while you look at the game. They come from your public
+  Exophase profile (Settings › Achievements › Exophase). For an Xbox game Exophase doesn't have yet, they come from Xbox
+  Live by achievement name, if you're signed in to Xbox.
+- **Logs that explain missing achievements.** The log now says which source answered each game's achievements, with
+  how many there are and how many are unlocked. When none answers, it lists every source it tried and why each failed.
+  At start-up, one line counts the games, unlocks and missing lists for each source.
 
 ## [0.8.0-beta] - 2026-12-05
 
