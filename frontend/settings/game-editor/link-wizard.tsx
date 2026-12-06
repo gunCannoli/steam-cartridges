@@ -43,7 +43,7 @@ export function LinkWizard({ source, title, closeModal, onDone }: { source: Link
                 setStep({ at: "result", ok: false, text: res.error ?? "Nothing found.", failedAt: "find" });
                 return;
             }
-            setStep({ at: "confirm", choices: res.choices, picked: 0 });
+            setStep({ at: "confirm", choices: res.choices, picked: 0, note: res.note });
         } catch (err) {
             if (token !== attempt.current) return;
             const msg = (err as Error)?.message === "timeout" ? timeoutText(FIND_TIMEOUT_MS) : String((err as Error)?.message ?? err);
@@ -152,7 +152,7 @@ export function LinkWizard({ source, title, closeModal, onDone }: { source: Link
                                     key={f.label}
                                     label={f.label}
                                     // Search's hint joins the last field (a row with no control of its own looked like a lost card).
-                                    description={idx === source.fields.length - 1 ? `${f.description}. Search looks the game up first: nothing is saved until you confirm it.` : f.description}
+                                    description={idx === source.fields.length - 1 ? `${f.description.replace(/[.]+$/, "")}. Search looks the game up first: nothing is saved until you confirm it.` : f.description}
                                     value={values[idx] ?? ""}
                                     onChange={(v) => setValues((prev) => prev.map((x, i) => (i === idx ? v : x)))}
                                     onKeyDown={(e) => {
@@ -165,6 +165,11 @@ export function LinkWizard({ source, title, closeModal, onDone }: { source: Link
                     {step.at === "finding" && (
                         <ItemRow>
                             <Field label={`Searching ${source.name}`} description="Nothing is saved until you confirm the game" bottomSeparator="none" />
+                        </ItemRow>
+                    )}
+                    {step.at === "confirm" && step.note && (
+                        <ItemRow>
+                            <Field label="Good to know" description={step.note} bottomSeparator="none" />
                         </ItemRow>
                     )}
                     {step.at === "confirm" &&
@@ -184,7 +189,7 @@ export function LinkWizard({ source, title, closeModal, onDone }: { source: Link
                                             <DialogButton
                                                 style={BUTTON_STYLE}
                                                 disabled={step.picked === idx}
-                                                onClick={() => setStep({ at: "confirm", choices: step.choices, picked: idx })}
+                                                onClick={() => setStep({ at: "confirm", choices: step.choices, picked: idx, note: step.note })}
                                             >
                                                 {step.picked === idx ? "Selected" : "Select"}
                                             </DialogButton>

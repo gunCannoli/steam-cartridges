@@ -16,6 +16,9 @@ import { PlaytimeCard } from "./playtime-card";
 import { useLibraryIssues, type LibraryIssues } from "./library-issues";
 import { tint, type RunAction } from "./styles";
 import { Missing } from "./missing";
+import { hasGameSource } from "../../domain/game-source";
+import { backend as storeBackend } from "../../third-party/backend";
+import type { StoreLink } from "./game-form-state";
 
 /** The game `appid`: loads its snapshot, edits a draft, runs every action. Mount it with `key={appid}` to switch game. */
 export function GameForm({ appid, library, single = false, onUpdated }: { appid: number; library: LibraryIssues; single?: boolean; onUpdated?: () => void }) {
@@ -27,6 +30,8 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState<{ text: string; error: boolean; progress?: boolean; from?: string } | undefined>();
     const loadId = useRef(0);
+    const [storeLink, setStoreLink] = useState<StoreLink | undefined>(undefined);
+    const [storeLinkRead, setStoreLinkRead] = useState(false);
 
     async function load(id: number) {
         const mine = ++loadId.current;
@@ -40,6 +45,18 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
         void load(appid).catch((e) => setMessage({ text: String(e?.message ?? e), error: true }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [appid]);
+
+    // The store game linked to the shortcut: read here (the source card shows it, and the page orders its cards by whether a source exists).
+    useEffect(() => {
+        let live = true;
+        storeBackend.storeShortcutLink(appid)
+            .then((r) => live && setStoreLink(r?.link && typeof r.link.kind === "string" ? r.link : undefined))
+            .catch(() => live && setStoreLink(undefined))
+            .finally(() => live && setStoreLinkRead(true));
+        return () => {
+            live = false;
+        };
+    }, [appid, snapshot, message?.text]);
 
     /** After a popup closed (ADR-0122): show what was stored, as run()'s success path does. */
     const refreshAfterLink = () => {
@@ -119,7 +136,7 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
     );
     const name = snapshot?.title ?? library.games.find((g) => g.appid === appid)?.name ?? String(appid);
 
-    if (!snapshot) {
+    if (!snapshot || !storeLinkRead) {
         return (
             <div style={{ maxWidth: 1600, margin: "0 auto" }}>
                 <Card>
@@ -199,12 +216,25 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                             onDone={refreshAfterLink}
                         />
                     );
+                    // A source is any of: a Steam link, an IGDB / ScreenScraper id (Library Setup's match or a hand link), a store game.
+                    // Until the store link is read, a game that has no other source is not called sourceless (the cards would jump).
+                    const noSource = storeLinkRead && !hasGameSource(snapshot, storeLink !== undefined);
                     const sourceLinks = [
-                        <SourceCard key="source" snapshot={snapshot} busy={busy} run={run} status={statusFor("source")} onDone={refreshAfterLink} />,
+                        <SourceCard
+                            key="source"
+                            snapshot={snapshot}
+                            busy={busy}
+                            run={run}
+                            status={statusFor("source")}
+                            onDone={refreshAfterLink}
+                            storeLink={storeLink}
+                            onStoreLink={setStoreLink}
+                            missing={noSource}
+                        />,
                     ];
 
                     if (single) {
-                        const noMatch = !snapshot.hasMetadata || !snapshot.linked;
+                        const noMatch = noSource;
                         const missingAch = missing.has("achievements");
                         const singleCards = noMatch
                             ? [...sourceLinks, achievementsCard, detailsCard, controllerCard, playersCard]

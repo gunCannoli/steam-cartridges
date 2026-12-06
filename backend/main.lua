@@ -140,6 +140,7 @@ ValidateAllProposed = LIBRARY_RPC.ValidateAllProposed
 
 -- Third-party stores (merged from steam-cartridges-third-party).
 StoreInstalledGames        = STORE_MODULES_RPC.StoreInstalledGames
+StoreOwnedXbox             = STORE_MODULES_RPC.StoreOwnedXbox
 StoreAccounts              = STORE_MODULES_RPC.StoreAccounts
 StoreAutoAdded             = STORE_MODULES_RPC.StoreAutoAdded
 StoreShortcutRemoved       = STORE_MODULES_RPC.StoreShortcutRemoved
@@ -152,7 +153,6 @@ StoreShortcutLink          = STORE_MODULES_RPC.StoreShortcutLink
 StoreUnlinkShortcut        = STORE_MODULES_RPC.StoreUnlinkShortcut
 StoreAddedShortcuts        = STORE_MODULES_RPC.StoreAddedShortcuts
 StoreInstallAction         = STORE_MODULES_RPC.StoreInstallAction
-StoreRockstarLaunchCheck   = STORE_MODULES_RPC.StoreRockstarLaunchCheck
 StoreGogAchievements       = STORE_MODULES_RPC.StoreGogAchievements
 StoreGogShortcuts          = STORE_MODULES_RPC.StoreGogShortcuts
 GogSignInUrl               = STORE_MODULES_RPC.GogSignInUrl

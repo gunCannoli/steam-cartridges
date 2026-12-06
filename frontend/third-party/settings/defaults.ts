@@ -3,9 +3,6 @@ export const MORE_STORES = {
     ubisoft: "Ubisoft Connect",
     ea: "EA app",
     battlenet: "Battle.net",
-    humble: "Humble",
-    amazon: "Amazon Games",
-    itch: "itch.io",
 } as const;
 export type MoreStoreId = keyof typeof MORE_STORES;
 export const MORE_STORE_IDS = Object.keys(MORE_STORES) as MoreStoreId[];
@@ -21,16 +18,12 @@ export const LOCAL_STORE_FLAGS = {
     ubisoft: "storeUbisoftEnabled",
     battlenet: "storeBattlenetEnabled",
     ea: "storeEaEnabled",
-    humble: "storeHumbleEnabled",
-    amazon: "storeAmazonEnabled",
-    itch: "storeItchEnabled",
-    rockstar: "storeRockstarEnabled",
 } as const;
 export type LocalStoreId = keyof typeof LOCAL_STORE_FLAGS;
 
 export interface SourceStores {
-    epic: boolean; xbox: boolean; rockstar: boolean; gog: boolean; ubisoft: boolean; ea: boolean; battlenet: boolean;
-    humble: boolean; amazon: boolean; itch: boolean; more: MoreStoreId[];
+    epic: boolean; xbox: boolean; gog: boolean; ubisoft: boolean; ea: boolean; battlenet: boolean;
+    more: MoreStoreId[];
 }
 
 /**
@@ -44,12 +37,8 @@ export function storesFromSources(services: Record<string, unknown> | undefined)
         xbox: local("xbox"),
         gog: local("gog"),
         ubisoft: local("ubisoft"),
-        rockstar: local("rockstar"),
         ea: local("ea"),
         battlenet: local("battlenet"),
-        humble: local("humble"),
-        amazon: local("amazon"),
-        itch: local("itch"),
         more: [],
     };
     out.more = MORE_STORE_IDS.filter((id) => out[id as keyof SourceStores] === true);
@@ -80,9 +69,8 @@ export function carrySignIns(
 }
 
 export interface ThirdPartySettings {
-    services: { epicEnabled: boolean; xboxEnabled: boolean; rockstarEnabled?: boolean };
+    services: { epicEnabled: boolean; xboxEnabled: boolean };
     autoAddInstalled: boolean;
-    rockstarLaunchMode: "launcher" | "exe";
     moreStores: Partial<Record<MoreStoreId, { enabled?: boolean; autoAdd?: boolean }>>;
     installedOnly: boolean;
     hideNoise: boolean;
@@ -98,9 +86,8 @@ export interface ThirdPartySettings {
 }
 
 export const DEFAULTS: ThirdPartySettings = {
-    services: { epicEnabled: false, xboxEnabled: true, rockstarEnabled: true },
+    services: { epicEnabled: false, xboxEnabled: true },
     autoAddInstalled: true,
-    rockstarLaunchMode: "launcher",
     moreStores: {},
     installedOnly: true,
     hideNoise: true,

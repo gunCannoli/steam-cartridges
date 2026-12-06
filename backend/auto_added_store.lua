@@ -66,8 +66,10 @@ function M.has(kind, id)
 end
 
 --- The stores a record may name (letters only: prune and list read the kind with "^(%a+):").
-local KINDS = { epic = true, xbox = true, xboxowned = true, rockstar = true,
-  gog = true, ubisoft = true, battlenet = true, humble = true, amazon = true, itch = true, ea = true }
+-- (Rockstar, Humble, Amazon and itch were removed, ADR-0130: records already kept for them stay in the file, none is written.)
+local KINDS = { epic = true, xbox = true, xboxowned = true,
+  gog = true, ubisoft = true, battlenet = true, ea = true }
+M.KINDS = KINDS -- tests add a fake store to it
 
 --- Remember a game auto-add (or the settings panel's Add) made a shortcut for.
 function M.record(kind, id, appid, title)

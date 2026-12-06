@@ -63,10 +63,6 @@ export const DESCRIPTIONS: Record<AddableId, string> = {
     ubisoft_games: localStore("Ubisoft Connect", SIGN_IN_OR_EXOPHASE),
     battlenet: localStore("Battle.net", "; achievements come through Exophase"),
     ea: localStore("the EA app", "; achievements come through Exophase"),
-    humble: localStore("the Humble App", ""),
-    amazon: localStore("Amazon Games", ""),
-    itch: localStore("the itch app", ""),
-    rockstar: localStore("the Rockstar Games Launcher", ""),
 };
 
 /** The stores' game sources, in the Game sources list (ADR-0127): adding one turns its auto-add on. */
@@ -76,10 +72,6 @@ export const LOCAL_STORE_SOURCES: { id: GameSourceId; store: LocalStoreId; label
     { id: "ubisoft_games", store: "ubisoft", label: "Ubisoft Connect" },
     { id: "battlenet", store: "battlenet", label: "Battle.net" },
     { id: "ea", store: "ea", label: "EA app" },
-    { id: "humble", store: "humble", label: "Humble" },
-    { id: "amazon", store: "amazon", label: "Amazon Games" },
-    { id: "itch", store: "itch", label: "itch.io" },
-    { id: "rockstar", store: "rockstar", label: "Rockstar Games Launcher" },
 ];
 
 /** The store a game source adds games for, or undefined (not a store's game source). */

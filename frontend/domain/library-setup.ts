@@ -253,10 +253,6 @@ const STORE_LABELS: Record<string, string> = {
     ubisoft: 'Ubisoft Connect',
     ea: 'EA app',
     battlenet: 'Battle.net',
-    rockstar: 'Rockstar Games',
-    humble: 'Humble',
-    amazon: 'Amazon Games',
-    itch: 'itch.io',
 };
 
 /** The proposal in words, one line per source: "Steam: Hollow Knight", "IGDB: Final Fight (1991)". */

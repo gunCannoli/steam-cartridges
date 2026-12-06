@@ -18,7 +18,7 @@ export interface IngestDeps {
     backend: Pick<typeof Backend, "getNewShortcuts" | "markKnown" | "ensureFresh" | "getSetupState"> & {
         logEvent?(tag: string, message: string): void;
         endBatch?(opts?: { lane?: "background" }): Promise<unknown>;
-        libraryScan?(collections: Record<string, string[]>): Promise<{ games?: unknown; platforms?: unknown; error?: string }>;
+        libraryScan?(collections: Record<string, string[]>, opts?: { lane?: "background" }): Promise<{ games?: unknown; platforms?: unknown; error?: string }>;
     };
     /** Every shortcut in the library (the full-sync source). */
     shortcuts(): { appid: number; name: string }[];
@@ -240,7 +240,7 @@ export function createIngest(deps: IngestDeps): Ingest {
                             if (names?.length) collections[String(s.appid)] = names;
                         }
                     }
-                    const scan = await deps.backend.libraryScan(collections).catch(() => undefined);
+                    const scan = await deps.backend.libraryScan(collections, { lane: "background" }).catch(() => undefined);
                     const gamesMap = new Map((scan?.games ? asList<SetupGame>(scan.games) : []).map((g) => [g.appid, g]));
                     for (const s of inScope) {
                         const g = gamesMap.get(s.appid);

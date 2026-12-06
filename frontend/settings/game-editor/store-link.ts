@@ -16,6 +16,46 @@ export const LINKABLE_STORES: Record<string, string> = {
     battlenet: "Battle.net",
 };
 
+/** The stores the Game data source dropdown can offer (Epic stays with its own plugin, the user 2026-12-05). */
+export const GAME_SOURCE_STORES = ["xbox", "gog", "ubisoft", "ea", "battlenet"] as const;
+
+/** The services flag that adds each store as a game source (Settings › Game sources). */
+const STORE_FLAG: Record<string, string> = { xbox: "storeXboxEnabled", gog: "storeGogEnabled", ubisoft: "storeUbisoftEnabled", ea: "storeEaEnabled", battlenet: "storeBattlenetEnabled" };
+
+/**
+ * The stores that get an entry in the dropdown: the linkable ones the user added as a game source, plus the one the game
+ * is linked to now (so its state shows even when that store was removed since). In GAME_SOURCE_STORES order. Pure.
+ */
+export function dropdownStores(services: Record<string, unknown> | undefined, linkedKind?: string): string[] {
+    return GAME_SOURCE_STORES.filter((k) => services?.[STORE_FLAG[k]!] === true || k === linkedKind);
+}
+
+/** What a store's account can do, from StoreAccounts (booleans only). */
+export interface AccountState {
+    xbox?: { signed_in?: boolean };
+    gog?: { signed_in?: boolean };
+    ubisoft?: { signed_in?: boolean };
+    exophase?: { configured?: boolean };
+}
+
+/**
+ * The advice for a store game's achievements, or undefined when nothing is missing (pure): Xbox, GOG and Ubisoft have their own
+ * achievements once signed in; EA and Battle.net have them only through Exophase. Exophase is recommended only when it is not
+ * added yet, and the sign-in only when the account is not signed in.
+ */
+export function achievementAdvice(kind: string, a: AccountState | undefined): string | undefined {
+    const exophase = a?.exophase?.configured === true;
+    const own = kind === "xbox" || kind === "gog" || kind === "ubisoft";
+    if (own) {
+        if ((a as Record<string, { signed_in?: boolean } | undefined> | undefined)?.[kind]?.signed_in === true) return undefined;
+        const name = LINKABLE_STORES[kind] ?? kind;
+        return exophase
+            ? `Its achievements need a ${name} sign-in (Settings › Achievements › Add source); until then Exophase gives them.`
+            : `For its achievements, sign in to ${name} or add Exophase (Settings › Achievements › Add source).`;
+    }
+    return exophase ? undefined : `${LINKABLE_STORES[kind] ?? kind} achievements come through Exophase: add it under Settings › Achievements › Add source.`;
+}
+
 /** The more-stores ids the installed-games read is asked for (the rest are read through allowXbox / allowEpic). */
 export const LINKABLE_MORE = ["gog", "ubisoft", "ea", "battlenet"];
 
@@ -40,11 +80,12 @@ export function parseStoreKey(choiceKey: string): { kind: string; key: string } 
  * choices; an empty query lists them all. A game already in the library as another shortcut is marked, not hidden.
  * Software (noise) is left out. At most `max`, best matches first (same title, then starts with, then contains).
  */
-export function storeChoices(installed: Record<string, unknown> | undefined, query: string, appid: number, max = 30): LinkChoice[] {
+export function storeChoices(installed: Record<string, unknown> | undefined, query: string, appid: number, max = 30, only?: string): LinkChoice[] {
     const want = normTitle(query);
     const wantLoose = looseTitle(query);
     const scored: { score: number; choice: LinkChoice }[] = [];
     for (const kind of Object.keys(LINKABLE_STORES)) {
+        if (only && kind !== only) continue;
         const list = installed?.[kind];
         if (!Array.isArray(list)) continue;
         for (const g of list as InstalledGame[]) {
@@ -72,4 +113,24 @@ export function storeChoices(installed: Record<string, unknown> | undefined, que
     }
     scored.sort((a, b) => a.score - b.score || a.choice.label.localeCompare(b.choice.label));
     return scored.slice(0, max).map((s) => s.choice);
+}
+
+/**
+ * Xbox games the signed-in account owns but has not installed (StoreOwnedXbox), whose title contains what was typed, as choices.
+ * `taken` holds the keys already offered as installed. Pure.
+ */
+export function ownedXboxChoices(owned: { games?: unknown } | undefined, query: string, taken: Set<string>, max = 30): LinkChoice[] {
+    const want = normTitle(query);
+    const wantLoose = looseTitle(query);
+    const out: LinkChoice[] = [];
+    for (const g of Array.isArray(owned?.games) ? (owned!.games as InstalledGame[]) : []) {
+        const key = typeof g?.key === "string" ? g.key : "";
+        const title = typeof g?.title === "string" ? g.title : "";
+        if (!key || !title || taken.has(`xbox:${key}`)) continue;
+        const t = normTitle(title);
+        if (want && !(t.includes(want) || (wantLoose !== "" && looseTitle(title).includes(wantLoose)))) continue;
+        out.push({ key: `xbox:${key}`, label: title, details: "Xbox, owned by your account, not installed on this PC" });
+    }
+    out.sort((a, b) => a.label.localeCompare(b.label));
+    return out.slice(0, max);
 }

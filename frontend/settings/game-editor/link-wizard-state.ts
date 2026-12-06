@@ -52,14 +52,14 @@ export interface LinkSource {
     name: string;
     fields: { label: string; description: string; placeholder?: string }[];
     parse(values: string[]): string | undefined;
-    find(query: string): Promise<{ choices: LinkChoice[]; error?: string }>;
+    find(query: string): Promise<{ choices: LinkChoice[]; error?: string; note?: string }>;
     save(choice: LinkChoice): Promise<{ message?: string; error?: string }>;
 }
 
 export type WizardStep =
     | { at: "input" }
     | { at: "finding" }
-    | { at: "confirm"; choices: LinkChoice[]; picked: number }
+    | { at: "confirm"; choices: LinkChoice[]; picked: number; note?: string }
     | { at: "saving"; choice: LinkChoice }
     | { at: "result"; ok: boolean; text: string; failedAt?: "find" | "save"; choice?: LinkChoice };
 

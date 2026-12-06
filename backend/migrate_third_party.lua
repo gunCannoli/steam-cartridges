@@ -32,7 +32,6 @@ M.deps = { mtime = nil } -- mtime: fun(path) -> number ; nil = fs.last_write_tim
 local FILES = {
   "auto_added.json",
   "store_copies.json",
-  "rockstar_titles.json",
   "heal_state.json",
   "removed_shortcuts.json",
   "shortcut_links.json",

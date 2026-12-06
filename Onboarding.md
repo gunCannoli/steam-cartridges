@@ -32,8 +32,7 @@ one Game Info source (the four below) to continue. Nothing is on by default.
 | ScreenScraper | Game Info, screenshots and manuals; great for retro games | an account |
 | IGDB | Game Info, trailers and artwork; great for retro games | a Twitch Client ID and Secret |
 
-The stores are game sources too: **Xbox, GOG, Ubisoft Connect, EA app, Battle.net, Rockstar Games Launcher, Humble,
-Amazon Games and itch.io**. Adding one adds the games it installed on this PC to your library (name, ready to launch);
+The stores are game sources too: **Xbox, GOG, Ubisoft Connect, EA app and Battle.net**. Adding one adds the games it installed on this PC to your library (name, ready to launch);
 no sign-in. Removing it stops adding games and keeps the shortcuts it made. Their achievements are step 2's.
 
 You can change this any time in Settings › Game sources. Saved keys and passwords stay on this computer, in the plugin's

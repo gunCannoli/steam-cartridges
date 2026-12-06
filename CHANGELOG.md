@@ -19,7 +19,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   SteamDB, `s.team/a/…`), so an unlisted or delisted game Steam's search does not show can be linked. An ID whose store page
   is gone is still offered, with a warning (and the name Steam's library knows, if you own it); an app that is not a game
   (soundtrack, DLC) says so.
-- **Battle.net, EA app, Humble, Amazon Games, itch.io and Rockstar as Metadata sources** (Metadata › Add source): these
+- **Battle.net and EA app as game sources** (Game sources › Add source): these
   stores need no sign-in; adding one lets auto-add bring in the games installed from it (their names; Game Info comes from
   your other sources). Removing it stops auto-add for that store and keeps the shortcuts it made.
 - **Bloodborne PC (`droogie/bbhost`) achievement support**: recognises `bbhost.exe` (`bbhost` on Linux) as a built-in
@@ -31,7 +31,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   without fetching, Step 4 adds them for confirmation (full data fetched only after validation), and timed/launch store
   sync updates `Games to set up`.
 - **Third-Party Stores built in** (merged from `steam-cartridges-third-party`): installed games from Xbox, GOG, Ubisoft
-  Connect, EA app, Battle.net, Rockstar, Humble, Amazon Games, and itch.io are detected and optionally auto-added into
+  Connect, EA app and Battle.net are detected and optionally auto-added into
   per-store collections, with Steam notification muting while playing and **Skip games already on Steam** (in
   **Third-Party Stores** below General). **Auto-add runs only for stores you added as a source**: Xbox, GOG and Ubisoft once
   signed in under Achievements, the others under Metadata; nothing is added before that. During onboarding the games wait
@@ -48,6 +48,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - **RPCS3 games show their trophy list as soon as they are added to Steam.** Before, the list appeared only after RPCS3 had
   run the game once. It is now read from the game's own trophy file (inside the `.iso` or the game folder), every trophy
   locked. Your unlocks still appear only after you play the game in RPCS3: RPCS3 writes them nowhere else.
+- **The Game data source dropdown (Properties › Cartridge) lists each store you added**: Steam, IGDB, ScreenScraper, then
+  Xbox, GOG, Ubisoft Connect, EA app and Battle.net, whichever you added under Game sources. Each store's Link window
+  searches the games installed on this PC from that store; Xbox, when signed in, also searches the PC games your account
+  owns but has not installed. The window says what the game's achievements still need, only when it is not set up: a
+  sign-in or Exophase for Xbox, GOG and Ubisoft, Exophase for EA and Battle.net. There is no "Store game" entry.
 - **Real trophy rarity for emulator games**, read from Exophase (no account needed; Emulator Status › "Trophy rarity from
   Exophase", on by default). With it off, or while Exophase is down, the lists keep their estimated rarity and everything
   else works the same. For extensions: API 1.4.0 adds `listAchievementSetsForRarity` and `reportAchievementRarity`.
@@ -58,7 +63,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   "Xbox") when you have one, and creates it with the plain name when you do not; no "(Third Party)" collection is made any more.
   A "(Third Party)" collection from an earlier version is emptied into the store-named one at the next start and then deleted (ADR-0128).
 - **"Metadata" is now "Game sources", and every store is one, with no sign-in** (Settings › Game sources and Library
-  Setup step 1): Xbox, GOG and Ubisoft Connect join Battle.net, EA app, Rockstar, Humble, Amazon Games and itch.io.
+  Setup step 1): Xbox, GOG and Ubisoft Connect join Battle.net and EA app.
   Adding a store adds the games it installed on this PC; removing it stops that and keeps the shortcuts. Signing in to
   Xbox, GOG or Ubisoft under Achievements is now for their achievements only. If you were signed in to one, its game
   source is added for you once, so nothing stops being added.
@@ -71,7 +76,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   squeezed.
 - **The Link and Set up popups are now the Add source window's size**, and the field's hint says that Search looks the
   game up before anything is saved (it used to be a separate row with nothing to click).
-- **Clearer source descriptions in Add source**: Battle.net, EA app, Humble, Amazon Games, itch.io and Rockstar say they
+- **Clearer source descriptions in Add source**: Battle.net and EA app say they
   add each installed game with its name, ready to launch, and that Library Setup fills in Game Info and artwork (EA and
   Battle.net: achievements through Exophase). Xbox, GOG and Ubisoft say that signing in also adds their installed games.
 - **The Cartridge page's Game data source and Achievements cards** match Library Setup: the dropdown fills the row, and
@@ -101,6 +106,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ### Fixed
 
+- **A game that is already matched no longer keeps the Game data source on top.** The source card is first (in red) only
+  when the game has no source of any kind: a Steam link, an IGDB or ScreenScraper id, or a store game.
+- **Properties › Cartridge no longer waits behind the start-up game count.** That count now runs a minute after Steam
+  starts and yields to anything you open.
 - **Opening a RetroAchievements game's Properties › Cartridge page (or its page) no longer waits for its icons.** The set's
   badges were downloaded one after the other inside the page view (76 badges: 10 seconds in which nothing else in the plugin
   answered, so Game data loaded late). They now come together, 48 in about a second, and the log says so
@@ -156,8 +165,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 - **Locked achievements of games matched to Steam show grey again.** Since 0.7.6 every grey picture made from Steam's own
   icons failed: Steam's icon server does not let a page read its pictures' pixels, so those locked achievements stayed in
   colour. The grey picture is now made from the copy Steam serves for that purpose; the picture shown is unchanged.
-- **A store game you uninstall and install again gets its shortcut back** (GOG, Ubisoft Connect, Battle.net, Humble,
-  Amazon Games, itch.io, EA app). Before, once its shortcut had been removed it was skipped for good. Games caught by this
+- **A store game you uninstall and install again gets its shortcut back** (GOG, Ubisoft Connect, Battle.net, EA app). Before, once its shortcut had been removed it was skipped for good. Games caught by this
   come back by themselves at the next start.
 - **A store launcher that cannot be read (removed, or its files busy) no longer counts as every game uninstalled**, so its
   shortcuts are not removed.

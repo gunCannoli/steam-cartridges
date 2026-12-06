@@ -53,10 +53,6 @@ const VALIDATORS: { [K in SettingKey]: (raw: unknown) => Settings[K] } = {
             storeUbisoftEnabled: r.storeUbisoftEnabled === true,
             storeBattlenetEnabled: r.storeBattlenetEnabled === true,
             storeEaEnabled: r.storeEaEnabled === true,
-            storeHumbleEnabled: r.storeHumbleEnabled === true,
-            storeAmazonEnabled: r.storeAmazonEnabled === true,
-            storeItchEnabled: r.storeItchEnabled === true,
-            storeRockstarEnabled: r.storeRockstarEnabled === true,
             rpcs3Enabled: emu,
         };
     },
@@ -72,7 +68,6 @@ const VALIDATORS: { [K in SettingKey]: (raw: unknown) => Settings[K] } = {
     muteStoreNotifications: (raw) => raw !== false,
     skipOnSteam: (raw) => raw !== false,
     exophaseRarity: (raw) => raw !== false,
-    rockstarLaunchMode: (raw) => (raw === 'exe' ? 'exe' : 'launcher'),
     ownCollections: (raw) => {
         const out: Record<string, string> = {};
         if (raw && typeof raw === 'object') {
@@ -113,7 +108,6 @@ const current: Settings = {
     muteStoreNotifications: true,
     skipOnSteam: true,
     exophaseRarity: true,
-    rockstarLaunchMode: 'launcher',
     ownCollections: {},
 };
 const listeners = new Set<(key: SettingKey) => void>();

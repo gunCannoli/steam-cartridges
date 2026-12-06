@@ -14,7 +14,6 @@ import { MORE_STORES, MORE_STORE_IDS } from "../../third-party/settings/defaults
 
 const STORE_ROWS: ReadonlyArray<{ id: string; label: string }> = [
     { id: "xbox", label: "Xbox" },
-    { id: "rockstar", label: "Rockstar Games Launcher" },
     ...MORE_STORE_IDS.map((id) => ({ id, label: MORE_STORES[id] })),
 ];
 
@@ -39,7 +38,7 @@ export function RevisionSection() {
 
     useEffect(() => {
         tpBackend
-            .storeInstalledGames(true, false, true, "launcher", [...MORE_STORE_IDS])
+            .storeInstalledGames(true, false, [...MORE_STORE_IDS])
             .then((r) => {
                 const rows: DetectedStoreRow[] = STORE_ROWS.map(({ id, label }) => {
                     const list = Array.isArray((r as any)?.[id]) ? ((r as any)[id] as InstalledStoreGame[]) : [];

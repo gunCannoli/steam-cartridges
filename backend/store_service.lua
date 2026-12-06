@@ -34,30 +34,6 @@ local function epic_local() return M.deps.epic_local or require("store_epic_loca
 local function xbox_local() return M.deps.xbox_local or require("store_xbox_local") end
 local function epic() return M.deps.epic or require("epic_graphql") end
 local function xbox_catalog() return M.deps.xbox_catalog or require("xbox_catalog") end
-local function rockstar_local() return M.deps.rockstar_local or require("store_rockstar_local") end
-
---- ADR-0110: the Rockstar titles on this PC, with the § 4.9 lines once per session (EXPERIMENTAL). Asked only while the
---- Rockstar store is on; the readers below it cache their registry reads for 5 minutes.
-local rockstar_said = false
-local function rockstar_installed()
-  local ok, games, skipped = pcall(function() return rockstar_local().installed() end)
-  games = ok and type(games) == "table" and games or {}
-  if not rockstar_said then
-    rockstar_said = true
-    local parts = {}
-    for k, v in pairs(type(skipped) == "table" and skipped or {}) do parts[#parts + 1] = k .. "=" .. v end
-    table.sort(parts)
-    logger:info(string.format("[store:rockstar] available os=%s launcher=%s", tostring(require("platform").is_windows()),
-      tostring(ok and rockstar_local().launcher_exe() ~= nil)))
-    logger:info(string.format("[store:rockstar] scan installed=%d read-ok=%s skipped (%s)", #games, tostring(ok), table.concat(parts, ", ")))
-    for _, g in ipairs(games) do
-      logger:info(string.format("[store:rockstar] game %s via=%s origin=%s exe-known=%s", tostring(g.titleId), tostring(g.via), tostring(g.origin), tostring(g.exe ~= nil and g.exe ~= "")))
-    end
-    pcall(function() rockstar_local().achievements_probe(#games) end)
-  end
-  return games
-end
-M._rockstar_installed = rockstar_installed
 
 local function entry_of(appid)
   if M.deps.entry then return M.deps.entry(appid) end
@@ -72,7 +48,7 @@ local INSTALLED_TTL = 60
 local installed_cache = nil
 local installed_at = 0
 local announced = {}
-function M._reset() installed_cache = nil; announced = {}; rockstar_said = false end
+function M._reset() installed_cache = nil; announced = {} end
 
 --- The store-library plan § 4.9 start-up lines, once per store per session (counts and booleans only).
 local function announce(id, os_ok, n, ok)
@@ -420,8 +396,7 @@ function M.installed_games(ctx)
   local present = {}
   for k in pairs(installed_epic) do present["epic:" .. k] = true end
   for k in pairs(installed_xbox) do present["xbox:" .. k] = true end
-  -- Named kinds only: `xboxowned` (Tier 2, a game never installed) is never pruned, so a deleted one stays deleted;
-  -- `rockstar` neither: its records are how an uninstalled Rockstar game's kept shortcut is known (ADR-0107, ADR-0110).
+  -- Named kinds only: `xboxowned` (Tier 2, a game never installed) is never pruned, so a deleted one stays deleted.
   local prune_kinds = { xbox = true }
   if epic_on then prune_kinds.epic = true end
   pcall(auto_added.prune, present, prune_kinds)
@@ -437,8 +412,8 @@ function M.installed_games(ctx)
   end
 
   local launcher = epic_on and epic_local().launcher_exe() or nil
-  local out = { epic = {}, xbox = {}, rockstar = {}, uninstalled = uninstalled, epicLauncher = launcher ~= nil, epicOn = epic_on }
-  -- ADR-0111 (EXPERIMENTAL): GOG, Ubisoft, Battle.net, Humble, Amazon, itch; each only while it is on (ctx.more = { ids })
+  local out = { epic = {}, xbox = {}, uninstalled = uninstalled, epicLauncher = launcher ~= nil, epicOn = epic_on }
+  -- ADR-0111 (EXPERIMENTAL): GOG, Ubisoft, Battle.net, EA; each only while it is on (ctx.more = { ids })
   local more = M.deps.more_local or require("store_more_local")
   -- Phase 12: the EA placeholder logs what it sees once per session (nothing listed)
   pcall(function() (M.deps.ea_local or require("store_ea_local")).scan() end)
@@ -503,34 +478,6 @@ function M.installed_games(ctx)
     local line = "[sync] stores with no launcher or unreadable data (nothing of theirs treated as uninstalled): " .. table.concat(unread_more, ",")
     if line ~= M._unread_logged then M._unread_logged = line; logger:info(line) end
   end
-  -- ADR-0110 (EXPERIMENTAL): Rockstar Games Launcher titles, only while that store is on
-  uninstalled.rockstar = {}
-  if ctx.allowRockstar == true then
-    local rs = rockstar_installed()
-    local present_ids, by_appid = {}, {}
-    for _, e in ipairs(all_entries()) do by_appid[unsigned(e.appid)] = e end
-    for _, g in ipairs(rs) do
-      present_ids[g.titleId] = true
-      local inLib = nil
-      for _, e in ipairs(all_entries()) do
-        if rockstar_local().match(e, { g }) then inLib = unsigned(e.appid) break end
-      end
-      local as = nil
-      if not inLib then inLib, as = in_library("rockstar:" .. g.titleId, g.title) end
-      out.rockstar[#out.rockstar + 1] = {
-        key = g.titleId, title = g.title, inLibrary = inLib, inLibraryAs = as,
-        autoAdded = auto_added.has("rockstar", g.titleId),
-        launch = rockstar_local().launch_spec(g, ctx.rockstarMode == "exe" and "exe" or "launcher"),
-        via = g.via, origin = g.origin,
-      }
-    end
-    -- a shortcut auto-add made for a Rockstar title that is not installed any more
-    for _, a in ipairs(auto_added.list("rockstar")) do
-      if a.appid and by_appid[unsigned(a.appid)] and not present_ids[a.id] then
-        uninstalled.rockstar[#uninstalled.rockstar + 1] = { key = a.id, appid = unsigned(a.appid), title = a.title or "" }
-      end
-    end
-  end
   for _, g in ipairs(epic_games) do
     local inLib, as = in_library(g.app_name, g.title)
     out.epic[#out.epic + 1] = {
@@ -557,7 +504,7 @@ function M.installed_games(ctx)
   end
   -- ADR-0118: only games a PC can start reach the sync and the panel (a mobile, Mac or web build is never added)
   local not_pc = 0
-  for _, k in ipairs({ "epic", "xbox", "rockstar" }) do
+  for _, k in ipairs({ "epic", "xbox" }) do
     local kept = {}
     for _, g in ipairs(out[k] or {}) do
       if M.pc_launch(g.launch) then kept[#kept + 1] = g else not_pc = not_pc + 1 end
@@ -654,17 +601,6 @@ end
 function M.install_action(appid)
   local e = entry_of(appid)
   if type(e) ~= "table" then return nil end
-  -- ADR-0110: a Rockstar title through its launcher (the record auto-add kept, or a shortcut's own -install= switch)
-  local rid = tostring(e.launch_options or ""):match("%-install=([%w_]+)")
-  if not rid then
-    for _, a in ipairs(auto_added.list("rockstar")) do
-      if a.appid and unsigned(a.appid) == unsigned(appid) then rid = a.id break end
-    end
-  end
-  if rid then
-    local spec = rockstar_local().install_spec(rid)
-    if spec then return { kind = "rockstar", key = rid, exe = spec.exe, args = spec.args } end
-  end
   -- ADR-0111: a kept shortcut of another store, by the record auto-add kept for it
   local more = M.deps.more_local or require("store_more_local")
   for _, id in ipairs(more.IDS) do
@@ -967,28 +903,6 @@ end
 
 --- The notification mute (ADR-0065): is this shortcut an Xbox copy, and is its game running? { xbox, running? }.
 --- Local data only.
---- ADR-0110 sensor (§ 4.4 item 4): after a Rockstar shortcut's Play, which processes run. Logs
---- `[rockstar] launch <titleId> spec=<a|b> launcher-seen=<bool> game-seen=<bool> under-steam=<bool> after=<s>`; returns the
---- same as a table, or { rockstar = false }. Windows only (tasklist), else { rockstar = false, os = false }.
-function M.rockstar_launch_check(appid, under_steam, after)
-  if not require("platform").is_windows() then return { rockstar = false, os = false } end
-  local e = entry_of(appid)
-  local g = e and rockstar_local().match(e, rockstar_installed()) or nil
-  if not g then return { rockstar = false } end
-  local spec = tostring(e.launch_options or ""):find("-launchTitleInFolder", 1, true) and "a" or "b"
-  local list = tostring((M.deps.run or require("silent_exec").run)("tasklist /FO CSV /NH") or ""):lower() -- os-ok
-  local exe = tostring(g.exe or ""):match("([^\\/]+)$") or ""
-  local out = {
-    rockstar = true, titleId = g.titleId, spec = spec,
-    launcherSeen = list:find('"launcher.exe"', 1, true) ~= nil,
-    gameSeen = exe ~= "" and list:find('"' .. exe:lower() .. '"', 1, true) ~= nil,
-    underSteam = under_steam == true, after = tonumber(after) or 0,
-  }
-  logger:info(string.format("[rockstar] launch %s spec=%s launcher-seen=%s game-seen=%s under-steam=%s after=%d",
-    g.titleId, spec, tostring(out.launcherSeen), tostring(out.gameSeen), tostring(out.underSteam), out.after))
-  return out
-end
-
 --- Phase 8 (EXPERIMENTAL): a GOG shortcut's unlocks from Galaxy's database, as a set for reportAchievementSet. The
 --- names come from the core's Steam match (it keeps Steam's own list when it covers every id); until then the id is the name.
 --- { set = { source, key, title, achievements, unlocks } } or { set = nil, reason }.
@@ -1044,7 +958,6 @@ function M.log_report(settings, full)
       pcall(function() c = #more.scan(id) end)
       say(string.format("store %s installed=%d", id, c))
     end
-    pcall(function() say("store rockstar installed=" .. #rockstar_installed()) end)
     pcall(function() (M.deps.ea_local or require("store_ea_local")).scan() end)
     local acc, exo_svcs = {}, {}
     pcall(function() acc.xbox = require("xbox_live").status().signed_in == true end)
@@ -1163,7 +1076,7 @@ function M.xbox_running(appid)
   return { xbox = true, running = false }
 end
 
---- Is this shortcut a game of any store (Epic, Xbox, Rockstar, GOG, Ubisoft, EA ...), and for Xbox whether its process runs
+--- Is this shortcut a game of any store (Epic, Xbox, GOG, Ubisoft, EA ...), and for Xbox whether its process runs
 --- (the notification mute, ADR-0065 and its general form: one switch for every store). Local data only.
 --- { store = false } | { store = true, kind, running? } (`running` only for Xbox, whose games leave Steam's process tree).
 function M.store_running(appid)
@@ -1172,11 +1085,6 @@ function M.store_running(appid)
   local x = M.xbox_running(appid)
   if x.xbox then return { store = true, kind = "xbox", running = x.running } end
   if M.detect(entry) then return { store = true, kind = "epic" } end
-  local ok_rs, rs = pcall(function()
-    local games = rockstar_installed()
-    return #games > 0 and rockstar_local().match(entry, games)
-  end)
-  if ok_rs and rs then return { store = true, kind = "rockstar" } end
   local more = M.deps.more_local or require("store_more_local")
   for _, id in ipairs(more.IDS) do
     local ok, hit = pcall(function()
@@ -1200,13 +1108,6 @@ function M.match_entry(entry)
       title = tostring(c.title or entry.name or ""),
       by = tostring(c.via or "shortcut"),
     }
-  end
-  local ok_rs, rs = pcall(function()
-    local games = rockstar_installed()
-    return #games > 0 and rockstar_local().match(entry, games)
-  end)
-  if ok_rs and type(rs) == "table" then
-    return { kind = "rockstar", key = tostring(rs.key or rs.titleId or ""), title = tostring(rs.title or entry.name or ""), by = "folder" }
   end
   local more = M.deps.more_local or require("store_more_local")
   for _, id in ipairs(more.IDS) do

@@ -29,7 +29,7 @@ export { looseTitle, normTitle, sameGame };
 import { autoAddStores, carryStoreSignIns, seedStoreSources, setSetting, setting, storesOn } from "./settings/current";
 import { MORE_STORES, MORE_STORE_IDS } from "./settings/defaults";
 
-export const STORE_COLLECTIONS = { epic: "Epic Games", xbox: "Xbox", rockstar: "Rockstar Games", ...MORE_STORES } as const;
+export const STORE_COLLECTIONS = { epic: "Epic Games", xbox: "Xbox", ...MORE_STORES } as const;
 /** ADR-0117: the stores whose data a user's own shortcut can get once linked (backend shortcut_links.KINDS). */
 const LINKABLE = new Set<string>(["xbox", "epic", "gog", "ubisoft", "ea", "battlenet"]);
 const ALL_KINDS = Object.keys(STORE_COLLECTIONS) as (keyof typeof STORE_COLLECTIONS)[];
@@ -278,7 +278,6 @@ async function runOnce(): Promise<number> {
     const want: Record<Kind, boolean> = {
         epic: setting("autoAddEpicGames") === true && stores.epic,
         xbox: auto && stores.xbox,
-        rockstar: auto && stores.rockstar,
     } as Record<Kind, boolean>;
     for (const id of MORE_STORE_IDS) want[id] = auto && stores[id];
     const moreOn = MORE_STORE_IDS.filter((id) => stores[id]);
@@ -293,7 +292,7 @@ async function runOnce(): Promise<number> {
         return 0;
     }
     noStoreLogged = false;
-    const res = await backend.storeInstalledGames(stores.xbox, stores.epic, stores.rockstar, "launcher", moreOn).catch(() => undefined);
+    const res = await backend.storeInstalledGames(stores.xbox, stores.epic, moreOn).catch(() => undefined);
     if (!res) {
         logger.warn("[sync] the installed-games read failed; nothing added or greyed this run");
         return 0;
@@ -391,7 +390,7 @@ export async function runRepairs(): Promise<number> {
 export async function countPendingStoreGames(): Promise<number> {
     if (!setting("autoAddInstalled")) return 0;
     const stores = autoAddStores();
-    const res = await backend.storeInstalledGames(stores.xbox, stores.epic, stores.rockstar, setting("rockstarLaunchMode"), stores.more).catch(() => undefined);
+    const res = await backend.storeInstalledGames(stores.xbox, stores.epic, stores.more).catch(() => undefined);
     if (!res) return 0;
     const noNoise = setting("hideNoise") !== false;
     const skipSteam = setting("skipOnSteam") !== false;

@@ -10,9 +10,10 @@ import { hashLine, igdbId, ssId, steamChoice, steamQuery, type LinkSource } from
 import { backend as storeBackend } from "../../third-party/backend";
 import { pushGame } from "../../third-party/push";
 import { pushLinked } from "../../third-party/live-unlocks";
-import { LINKABLE_MORE, LINKABLE_STORES, parseStoreKey, storeChoices } from "./store-link";
+import { LINKABLE_MORE, LINKABLE_STORES, achievementAdvice, ownedXboxChoices, parseStoreKey, storeChoices } from "./store-link";
 
-export function gameDataSources(appid: number, editor: PanelContext["editor"]): LinkSource[] {
+/** `stores`: the linkable store kinds to list after Steam, IGDB and ScreenScraper (store-link.dropdownStores). */
+export function gameDataSources(appid: number, editor: PanelContext["editor"], stores: readonly string[] = []): LinkSource[] {
     const steam: LinkSource = {
         id: "steam",
         name: "Steam",
@@ -83,30 +84,49 @@ export function gameDataSources(appid: number, editor: PanelContext["editor"]): 
         },
     };
 
-    return [steam, igdb, screenscraper, storeGameSource(appid)];
+    return [steam, igdb, screenscraper, ...stores.map((k) => storeGameSource(appid, k))];
 }
 
 /**
- * A game installed from a store (Xbox, Epic, GOG, Ubisoft, EA, Battle.net): the shortcut is linked to it (ADR-0117,
- * by "user"), and the store's Game Info, art and achievements are pushed for it. The shortcut itself is not changed.
+ * One store's game source (ADR-0117 link, ADR-0129): the shortcut is linked to a game of that store by hand, and the store's
+ * Game Info, art and achievements are pushed for it; the shortcut itself is not changed. The popup lists the games installed
+ * on this PC, and for Xbox also the ones the signed-in account owns but has not installed. It says what the game's achievements
+ * need (a sign-in, or Exophase) only when that is not set yet.
  */
-export function storeGameSource(appid: number): LinkSource {
+export function storeGameSource(appid: number, kind: string): LinkSource {
+    const name = LINKABLE_STORES[kind] ?? kind;
     return {
-        id: "store",
-        name: "Store game",
+        id: `store:${kind}`,
+        name,
         fields: [{
             label: "Game title",
-            description: "A game installed on this PC from Xbox, Epic Games, GOG, Ubisoft Connect, EA app or Battle.net. Leave empty to list them all.",
+            description: kind === "xbox"
+                ? "A game installed on this PC, or one your signed-in Xbox account owns. Leave empty to list them all."
+                : `A game installed on this PC from ${name}. Leave empty to list them all.`,
         }],
         parse: (v) => (v[0] ?? "").trim() || "*",
         async find(query) {
-            const res = await storeBackend.storeInstalledGames(true, true, false, "launcher", LINKABLE_MORE).catch(() => undefined);
-            if (!res || (res as { error?: string }).error) return { choices: [], error: "The installed games could not be read. Press Retry." };
-            const choices = storeChoices(res as Record<string, unknown>, query === "*" ? "" : query, appid);
-            if (choices.length === 0) {
-                return { choices: [], error: query === "*" ? "No game installed from these stores was found on this PC." : "No installed store game has this title." };
+            const q = query === "*" ? "" : query;
+            const res = await storeBackend.storeInstalledGames(true, false, LINKABLE_MORE).catch(() => undefined);
+            if (!res || (res as { error?: string }).error) return { choices: [], error: `${name}'s installed games could not be read. Press Retry.` };
+            const choices = storeChoices(res as Record<string, unknown>, q, appid, 30, kind);
+            const accounts = await storeBackend.storeAccounts().catch(() => undefined);
+            let note = achievementAdvice(kind, accounts);
+            if (kind === "xbox") {
+                if (accounts?.xbox?.signed_in === true) {
+                    const owned = await storeBackend.storeOwnedXbox().catch(() => undefined);
+                    const taken = new Set(choices.map((c) => c.key));
+                    choices.push(...ownedXboxChoices(owned, q, taken));
+                    if (owned?.error) note = [`Your Xbox library could not be read (${owned.error}); only installed games are listed.`, note].filter(Boolean).join("\n");
+                } else {
+                    note = ["Only installed games are listed: sign in to Xbox (Settings › Achievements › Add source) to also search the games your account owns.", note].filter(Boolean).join("\n");
+                }
             }
-            return { choices };
+            if (choices.length === 0) {
+                const none = q ? `No ${name} game has this title.` : `No ${name} game was found on this PC.`;
+                return { choices: [], error: [none, note].filter(Boolean).join("\n") };
+            }
+            return { choices, note };
         },
         async save(choice) {
             const k = parseStoreKey(choice.key);
@@ -115,9 +135,10 @@ export function storeGameSource(appid: number): LinkSource {
             if (!r?.ok) return { error: "The link could not be saved." };
             // A list linked by hand before (Exophase, RetroAchievements, a pack) gives way to the store's.
             await backend.clearAchievementSource(appid).catch(() => undefined);
-            if (k.kind === "xbox" || k.kind === "epic") await pushGame(appid);
+            if (k.kind === "xbox") await pushGame(appid);
             else pushLinked(k.kind, appid);
-            return { message: `Linked to ${choice.label} (${LINKABLE_STORES[k.kind]}). Its Game Info and achievements arrive in a moment.` };
+            const advice = achievementAdvice(k.kind, await storeBackend.storeAccounts().catch(() => undefined));
+            return { message: [`Linked to ${choice.label} (${LINKABLE_STORES[k.kind]}). Its Game Info and achievements arrive in a moment.`, advice].filter(Boolean).join(" ") };
         },
     };
 }
@@ -213,6 +234,6 @@ export function achievementSources(appid: number, packs: AchievementPackInfo[]):
         },
     };
 
-    const store = storeGameSource(appid);
-    return safePacks.length > 0 ? [ra, exophase, store, pack, none] : [ra, exophase, store, none];
+    // A store game is linked from the Game data source card (one entry per store, ADR-0129), not from here.
+    return safePacks.length > 0 ? [ra, exophase, pack, none] : [ra, exophase, none];
 }

@@ -1,12 +1,10 @@
-import { toShortcutId, toUnsigned } from "../kernel/appid";
-import { backend } from "./backend";
 import { logReport, logSettingsChanged, noteLoggedSettings } from "./diagnostics";
 import { installEpicLauncher, refreshEpicList } from "./epic-launcher";
-import { installLifecycle, onLaunched } from "./lifecycle";
+import { installLifecycle } from "./lifecycle";
 import { logger } from "./logger";
 import { installPush, storesChanged } from "./push";
 import { installRarityFill } from "./rarity-fill";
-import { onSettingChange, onSourcesChanged, storesOn } from "./settings/current";
+import { onSettingChange, onSourcesChanged } from "./settings/current";
 import { onSettingChange as onCoreSettingChange } from "../settings/settings";
 import { backend as coreBackend } from "../ports/backend";
 import { installStoreMute } from "./store-mute";
@@ -35,14 +33,6 @@ export function initThirdParty(extensionApi: any): void {
     installEpicLauncher();
     installStoreSync((_appid, kind) => {
         if (kind === "epic") void refreshEpicList();
-    });
-    onLaunched((appid) => {
-        if (!storesOn().rockstar || toShortcutId(appid) === undefined) return;
-        setTimeout(() => {
-            const running = ((window as any).SteamUIStore?.RunningApps ?? []) as { appid: number }[];
-            const underSteam = running.some((a) => toUnsigned(a?.appid) === appid);
-            void backend.storeRockstarLaunchCheck(appid, underSteam, 20).catch(() => undefined);
-        }, 20_000);
     });
     // A store added as a game source (Settings › Game sources, ADR-0127): look at once, but only after onboarding. During
     // onboarding the games wait for step 4 (Library Setup adds and confirms them); after it they are added and wait in

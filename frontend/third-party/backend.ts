@@ -93,18 +93,16 @@ export const backend = {
   storeIconCachePut: (appid: number, entries: Record<string, string>) => callBackend<{ kept: number; entries?: Record<string, string> }>("StoreIconCachePut", { appid, entries }),
   storeLogLine: (level: "info" | "warn" | "error", text: string) => callBackend<{ ok: boolean }>("StoreLogLine", { level, text }),
   storeLogReport: (settings: Record<string, boolean | number>, full: boolean) => callBackend<{ lines: number }>("StoreLogReport", { settings, full }),
-  storeInstalledGames: (allowXbox: boolean = true, allowEpic: boolean = false, allowRockstar: boolean = false, rockstarMode: "launcher" | "exe" = "launcher", more: string[] = []) =>
+  /** ADR-0129: the signed-in Xbox account's PC games not installed here, for the Cartridge page's link popup only. */
+  storeOwnedXbox: () => callBackend<{ games: { key: string; title: string; inLibraryAs?: string }[]; signedIn: boolean; error?: string }>("StoreOwnedXbox"),
+  storeInstalledGames: (allowXbox: boolean = true, allowEpic: boolean = false, more: string[] = []) =>
     callBackend<{
       epic: InstalledStoreGame[];
       xbox: InstalledStoreGame[];
-      rockstar?: InstalledStoreGame[];
-      uninstalled?: { epic: Array<{ key: string; appid: number; title: string }>; xbox: Array<{ key: string; appid: number; title: string }>; rockstar?: Array<{ key: string; appid: number; title: string }> };
+      uninstalled?: { epic: Array<{ key: string; appid: number; title: string }>; xbox: Array<{ key: string; appid: number; title: string }> };
       epicLauncher?: boolean;
       epicOn?: boolean;
-    } & Record<string, any>>("StoreInstalledGames", { allowXbox, allowEpic, allowRockstar, rockstarMode, more }),
-  /** ADR-0110 sensor: which processes run after a Rockstar shortcut's Play (the backend logs the line). */
-  storeRockstarLaunchCheck: (appid: number, underSteam: boolean, after: number) =>
-    callBackend<{ rockstar: boolean; titleId?: string; spec?: string; launcherSeen?: boolean; gameSeen?: boolean }>("StoreRockstarLaunchCheck", { appid, underSteam, after }),
+    } & Record<string, any>>("StoreInstalledGames", { allowXbox, allowEpic, more }),
   /** ADR-0109: the shortcuts auto-add made for one store that are still in the library. */
   storeAddedShortcuts: (kind: string) => callBackend<{ shortcuts: { appid: number; title: string }[] }>("StoreAddedShortcuts", { kind }),
   xboxSignInStart: () => callBackend<{ ok: boolean; user_code: string; verification_uri: string; device_code: string; interval: number; expires_in: number }>("XboxSignInStart"),

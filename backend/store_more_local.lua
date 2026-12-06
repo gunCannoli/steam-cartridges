@@ -1,4 +1,4 @@
---- GOG, Ubisoft, Battle.net, Humble, Amazon and itch (ADR-0111, store-library plan § 3.3, phase 7). EXPERIMENTAL: none of
+--- GOG, Ubisoft, Battle.net and EA (ADR-0111, store-library plan § 3.3, phase 7). EXPERIMENTAL: none of
 --- these launchers is on the PC this was built on, so every format here comes from the references (Playnite's official
 --- libraries, PlayniteAchievements) and fails closed; the § 4.9 lines let one tester's log confirm or refute each store.
 --- One table per store (they share every helper below):
@@ -24,8 +24,8 @@ M.deps = {
   sqlite = nil,     -- the sqlite_ro module
 }
 
-M.IDS = { "gog", "ubisoft", "battlenet", "humble", "amazon", "itch", "ea" }
-M.NAMES = { gog = "GOG", ubisoft = "Ubisoft Connect", battlenet = "Battle.net", humble = "Humble", amazon = "Amazon Games", itch = "itch.io", ea = "EA app" }
+M.IDS = { "gog", "ubisoft", "battlenet", "ea" }
+M.NAMES = { gog = "GOG", ubisoft = "Ubisoft Connect", battlenet = "Battle.net", ea = "EA app" }
 
 local function platform() return require("platform") end
 local function windows()
@@ -276,125 +276,6 @@ function A.battlenet.install_action(key)
   return app and { exe = quote(app), args = "" } or nil
 end
 
--- ---------------------------------------------------------------- Humble App
-A.humble = {}
-local function humble_config() local a = env("APPDATA") return a and join(a, "Humble App", "config.json") end
-function A.humble.available()
-  if not windows() then return off_windows() end
-  local p = humble_config()
-  local has = p ~= nil and exists(p)
-  return { os = true, launcher = has, via = "file", data = has }
-end
---- config.json -> every game entry: { key, title, status, exe? } (pure; plan § 3.3: game-collection-4[]).
-function A.humble.parse_config(text)
-  local d = decode(text)
-  if not d or type(d["game-collection-4"]) ~= "table" then return nil end
-  local out = {}
-  for _, g in ipairs(d["game-collection-4"]) do
-    if type(g) == "table" and type(g.machineName) == "string" then
-      local root = type(g.filePath) == "string" and g.filePath ~= "" and g.filePath
-        or (type(g.downloadFilePath) == "string" and g.downloadFilePath ~= "" and join(g.downloadFilePath, g.machineName)) or nil
-      local exe = root and type(g.executablePath) == "string" and g.executablePath ~= "" and join(root, g.executablePath) or nil
-      out[#out + 1] = { key = g.machineName, title = tostring(g.gameName or g.machineName), status = tostring(g.status or ""), root = root, exe = exe }
-    end
-  end
-  return out
-end
-function A.humble.installed()
-  local p = humble_config()
-  local all = p and A.humble.parse_config(read(p)) or nil
-  if not all then return {}, { ["parse-failed"] = p and exists(p) and 1 or 0 } end
-  local out, skipped = {}, { ["not-installed"] = 0, incomplete = 0 }
-  for _, g in ipairs(all) do
-    if g.status ~= "downloaded" and g.status ~= "installed" then skipped["not-installed"] = skipped["not-installed"] + 1
-    elseif not g.exe then skipped.incomplete = skipped.incomplete + 1
-    else out[#out + 1] = { key = g.key, title = g.title, root = g.root, launch = exe_spec(g.exe, "", g.root) } end
-  end
-  M.humble_owned = #all
-  return out, skipped
-end
-function A.humble.match(entry, games)
-  for _, g in ipairs(games or {}) do if inside(entry.exe, g.root) then return g, "folder" end end
-  return nil
-end
-function A.humble.install_action() return nil end -- the Humble App installs; no link is documented
-
--- ---------------------------------------------------------------- Amazon Games
-A.amazon = {}
-local function amazon_db() local a = env("LOCALAPPDATA") return a and join(a, "Amazon Games", "Data", "Games", "Sql", "GameInstallInfo.sqlite") end
-function A.amazon.available()
-  if not windows() then return off_windows() end
-  local p = amazon_db()
-  local has = p ~= nil and exists(p)
-  return { os = true, launcher = has, via = "file", data = has }
-end
-function A.amazon.installed()
-  local p = amazon_db()
-  if not p or not exists(p) then return {}, {} end
-  local rows, err = sqlite().rows(p, "select Id, InstallDirectory, ProductTitle from DbSet where Installed = 1")
-  if not rows then return {}, { ["parse-failed"] = 1, [err or "read"] = 1 } end
-  local out, skipped = {}, { ["folder-missing"] = 0 }
-  for _, r in ipairs(rows) do
-    local id, dir = tostring(r.Id or ""), r.InstallDirectory
-    if id ~= "" and id:match("^[%w%-_%.]+$") then
-      if not dir or not exists(dir) then skipped["folder-missing"] = skipped["folder-missing"] + 1
-      else out[#out + 1] = { key = id, title = tostring(r.ProductTitle or id), root = dir, launch = uri_spec("amazon-games://play/" .. id) } end
-    end
-  end
-  return out, skipped
-end
-function A.amazon.match(entry, games)
-  local opts = tostring(entry.launch_options or "")
-  for _, g in ipairs(games or {}) do
-    if opts:find("amazon-games://play/" .. g.key, 1, true) then return g, "launch-link" end
-    if inside(entry.exe, g.root) then return g, "folder" end
-  end
-  return nil
-end
-function A.amazon.install_action(key)
-  if not tostring(key):match("^[%w%-_%.]+$") then return nil end
-  return { uri = "amazon-games://install/" .. key }
-end
-
--- ---------------------------------------------------------------- itch
-A.itch = {}
-local function itch_db() local a = env("APPDATA") return a and join(a, "itch", "db", "butler.db") end
-function A.itch.available()
-  if not windows() then return off_windows() end
-  local p = itch_db()
-  local has = p ~= nil and exists(p)
-  return { os = true, launcher = has, via = "file", data = has }
-end
---- A cave's verdict (JSON) -> the exe: basePath + its first candidate's path (pure).
-function A.itch.exe_of(verdict)
-  local v = decode(verdict)
-  if not v or type(v.basePath) ~= "string" or type(v.candidates) ~= "table" or type(v.candidates[1]) ~= "table" then return nil end
-  local path = v.candidates[1].path
-  if type(path) ~= "string" or path == "" then return nil end
-  return v.basePath, join(v.basePath, path)
-end
-function A.itch.installed()
-  local p = itch_db()
-  if not p or not exists(p) then return {}, {} end
-  local rows, err = sqlite().rows(p, "select caves.game_id as game, caves.verdict as verdict, games.title as title from caves join games on games.id = caves.game_id")
-  if not rows then return {}, { ["parse-failed"] = 1, [err or "read"] = 1 } end
-  local out, skipped = {}, { incomplete = 0 }
-  for _, r in ipairs(rows) do
-    local root, exe = A.itch.exe_of(r.verdict)
-    if not exe then skipped.incomplete = skipped.incomplete + 1
-    else out[#out + 1] = { key = tostring(r.game), title = tostring(r.title or r.game), root = root, launch = exe_spec(exe, "", root) } end
-  end
-  return out, skipped
-end
-function A.itch.match(entry, games)
-  for _, g in ipairs(games or {}) do if inside(entry.exe, g.root) then return g, "folder" end end
-  return nil
-end
-function A.itch.install_action(key)
-  if not tostring(key):match("^%d+$") then return nil end
-  return { uri = "itch://games/" .. key }
-end
-
 -- ---------------------------------------------------------------- EA app (and Origin leftovers)
 -- EXPERIMENTAL and the least certain adapter: no reference documents where the EA app keeps its installed games, so this reads
 -- every trace the placeholder (store_ea_local.probe) looks for and keeps the strongest: an Uninstall entry published by
@@ -509,7 +390,7 @@ function M.scan(id)
       for k, v in pairs(skipped) do if v > 0 then parts[#parts + 1] = k .. "=" .. v end end
       table.sort(parts)
       logger:info(string.format("[store:%s] scan installed=%d skipped (%s)%s", id, #games, table.concat(parts, ", "),
-        id == "humble" and M.humble_owned and (" owned=" .. M.humble_owned) or ""))
+        ""))
       -- one line per game: its store id and what the plugin could make of it (never a name or a path)
       for _, g in ipairs(games) do
         local kind = (g.launch and g.launch.launch_options and g.launch.launch_options:find("://", 1, true)) and "uri" or (g.launch and "exe" or "none")

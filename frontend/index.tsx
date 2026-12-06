@@ -1239,7 +1239,7 @@ async function init() {
         }
     }, 30_000);
     // Automatically start background sync for un-scraped games after startup
-    features.run("background-sync", () => ingest.triggerSync(3000, "startup"));
+    features.run("background-sync", () => ingest.triggerSync(60000, "startup"));
 }
 
 export default definePlugin(() => {

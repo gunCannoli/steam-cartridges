@@ -23,10 +23,6 @@ export interface ServicesConfig {
     storeUbisoftEnabled?: boolean;
     storeBattlenetEnabled?: boolean;
     storeEaEnabled?: boolean;
-    storeHumbleEnabled?: boolean;
-    storeAmazonEnabled?: boolean;
-    storeItchEnabled?: boolean;
-    storeRockstarEnabled?: boolean;
 }
 
 /** Nothing is on until the user picks it in onboarding (ADR-0091): no opinionated defaults. */
@@ -44,10 +40,6 @@ export const DEFAULT_SERVICES: ServicesConfig = {
     storeUbisoftEnabled: false,
     storeBattlenetEnabled: false,
     storeEaEnabled: false,
-    storeHumbleEnabled: false,
-    storeAmazonEnabled: false,
-    storeItchEnabled: false,
-    storeRockstarEnabled: false,
 };
 
 export type ControllerOverride = 'full' | 'partial' | 'none' | 'auto';
@@ -119,8 +111,6 @@ export interface Settings {
     skipOnSteam: boolean;
     /** Emulator trophy rarity from Exophase (default true, configured in Emulator Status). */
     exophaseRarity: boolean;
-    /** Third-Party Stores: Rockstar launch mode ("launcher" | "exe"). */
-    rockstarLaunchMode: 'launcher' | 'exe';
     /** Third-Party Stores: store kind -> Steam collection id created by auto-add. */
     ownCollections: Record<string, string>;
 }
@@ -165,6 +155,5 @@ export const DEFAULTS: Settings = {
     muteStoreNotifications: true,
     skipOnSteam: true,
     exophaseRarity: true,
-    rockstarLaunchMode: 'launcher',
     ownCollections: {},
 };

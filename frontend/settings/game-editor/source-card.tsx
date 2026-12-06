@@ -1,5 +1,6 @@
 /**
- * Game data source card (ADR-0122): one dropdown (Steam, IGDB, ScreenScraper, Store game) + Link opening LinkWizard,
+ * Game data source card (ADR-0122, ADR-0129): one dropdown (Steam, IGDB, ScreenScraper, then one entry per store the user added
+ * as a game source and a link can name: Xbox, GOG, Ubisoft Connect, EA app, Battle.net) + Link opening LinkWizard,
  * plus Unlink / Unlink for good when linked to a Steam app, and Unlink when linked by hand to a store game.
  */
 import { useEffect, useState } from "react";
@@ -7,18 +8,20 @@ import { DialogButton, Dropdown, Field } from "@steambrew/client";
 import { ActionRow, ButtonRow, Card, ItemRow } from "../components";
 import { usePanelContext, type EditorSnapshot } from "../context";
 import { gameDataSources } from "./link-sources";
-import { LINKABLE_STORES } from "./store-link";
+import { LINKABLE_STORES, dropdownStores } from "./store-link";
+import { useSetting } from "../settings";
+import { tint } from "./styles";
 import { backend as storeBackend } from "../../third-party/backend";
 import { forgetPushed } from "../../third-party/push";
 import { backend } from "../../ports/backend";
+import type { StoreLink } from "./game-form-state";
 
-type StoreLink = { kind: string; key: string; by?: string };
 import { LinkWizard, WIZARD_SCALE } from "./link-wizard";
 import { SOURCE_BUTTON_STYLE, SOURCE_ROW_STYLE, type RunAction } from "./styles";
 
 function currentSourceId(snapshot: EditorSnapshot, storeLink?: StoreLink): string {
     if (snapshot.link) return "steam";
-    if (storeLink) return "store";
+    if (storeLink) return `store:${storeLink.kind}`;
     if (snapshot.metadata.igdb_id) return "igdb";
     if (snapshot.metadata.ss_id) return "screenscraper";
     return "steam";
@@ -43,27 +46,25 @@ export function SourceCard({
     run,
     status,
     onDone,
+    storeLink,
+    onStoreLink,
+    missing = false,
 }: {
     snapshot: EditorSnapshot;
     busy: boolean;
     run: RunAction;
     status?: string;
     onDone: () => void;
+    /** The store game linked to the shortcut (read by the page, which also orders its cards by it). */
+    storeLink?: StoreLink;
+    onStoreLink: (link: StoreLink | undefined) => void;
+    /** The game has no source at all: the card is red (and first, which the page decides). */
+    missing?: boolean;
 }) {
     const ctx = usePanelContext();
-    const sources = gameDataSources(snapshot.appid, ctx.editor);
-    const [storeLink, setStoreLink] = useState<StoreLink | undefined>(undefined);
-    const [chosenId, setChosenId] = useState<string>(() => currentSourceId(snapshot));
-
-    useEffect(() => {
-        let live = true;
-        storeBackend.storeShortcutLink(snapshot.appid)
-            .then((r) => live && setStoreLink(r?.link && typeof r.link.kind === "string" ? r.link : undefined))
-            .catch(() => live && setStoreLink(undefined));
-        return () => {
-            live = false;
-        };
-    }, [snapshot.appid, status]);
+    const [services] = useSetting("services");
+    const sources = gameDataSources(snapshot.appid, ctx.editor, dropdownStores(services as unknown as Record<string, unknown>, storeLink?.kind));
+    const [chosenId, setChosenId] = useState<string>(() => currentSourceId(snapshot, storeLink));
 
     useEffect(() => {
         setChosenId(currentSourceId(snapshot, storeLink));
@@ -75,7 +76,7 @@ export function SourceCard({
             if (!r?.ok) return { error: "The link could not be removed." };
             await forgetPushed(snapshot.appid);
             await backend.clearAchievementSource(snapshot.appid).catch(() => undefined);
-            setStoreLink(undefined);
+            onStoreLink(undefined);
             return {};
         }, "Unlinked from the store game.", "Unlinking...", "source");
 
@@ -94,7 +95,7 @@ export function SourceCard({
     };
 
     return (
-        <Card>
+        <Card style={missing ? tint(true) : undefined}>
             <ItemRow>
                 <Field
                     label="Game data source"

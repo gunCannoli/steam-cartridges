@@ -12,7 +12,6 @@ const CORE_KEYS = new Set<Key>([
     "muteStoreNotifications",
     "skipOnSteam",
     "exophaseRarity",
-    "rockstarLaunchMode",
     "ownCollections",
 ]);
 
@@ -77,7 +76,7 @@ export function onSourcesChanged(fn: () => void): () => void {
 /** The names of the stores auto-add runs for, for the log ("none" when no store is added). */
 export function autoAddStoreNames(): string {
     const s = autoAddStores() as unknown as Record<string, unknown>;
-    const names = ["xbox", "rockstar", ...MORE_STORE_IDS].filter((id) => s[id] === true);
+    const names = ["xbox", ...MORE_STORE_IDS].filter((id) => s[id] === true);
     return names.length > 0 ? names.join(",") : "none";
 }
 
@@ -103,18 +102,14 @@ export async function seedStoreSources(): Promise<void> {
     logger.info(`[settings] store sources: added from earlier auto-adds=${seeded.length > 0 ? seeded.join(",") : "none"}`);
 }
 
-export function storesOn(): Record<string, unknown> & { epic: boolean; xbox: boolean; rockstar: boolean; gog: boolean; ubisoft: boolean; ea: boolean; battlenet: boolean; humble: boolean; amazon: boolean; itch: boolean; more: MoreStoreId[] } {
+export function storesOn(): Record<string, unknown> & { epic: boolean; xbox: boolean; gog: boolean; ubisoft: boolean; ea: boolean; battlenet: boolean; more: MoreStoreId[] } {
     return {
         epic: false,
         xbox: true,
-        rockstar: true,
         gog: true,
         ubisoft: true,
         ea: true,
         battlenet: true,
-        humble: true,
-        amazon: true,
-        itch: true,
         more: [...MORE_STORE_IDS],
     };
 }

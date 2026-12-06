@@ -27,17 +27,11 @@ local RPC = {}
 --- { allowXbox? }: the installed games (store_service.installed_games).
 RPC.StoreInstalledGames = method("StoreInstalledGames", function(data)
   local res = store_service.installed_games({ allowXbox = data.allowXbox ~= false, allowEpic = data.allowEpic ~= false,
-    allowRockstar = data.allowRockstar == true, rockstarMode = data.rockstarMode,
     more = type(data.more) == "table" and data.more or {} })
   for _, list in pairs(type(res) == "table" and res or {}) do
     if type(list) == "table" and list[1] ~= nil then store_service.tag_noise(list) end
   end
   return res
-end)
-
---- { appid, underSteam, after }: the ADR-0110 launch sensor line (store_service.rockstar_launch_check).
-RPC.StoreRockstarLaunchCheck = method("StoreRockstarLaunchCheck", function(data)
-  return store_service.rockstar_launch_check(tonumber(data.appid), data.underSteam == true, tonumber(data.after))
 end)
 
 --- { kind }: the shortcuts auto-add made for that store, still in the library (ADR-0109: the Epic removal offer).
@@ -286,7 +280,14 @@ RPC.StoreInstallAction = method("StoreInstallAction", function(data)
   return { ok = started == true, via = via, kind = act.kind }
 end)
 
--- ADR-0118: no RPC reads an account's owned games (StoreOwnedXbox is gone): installed games only.
+-- ADR-0118: nothing reads an account's owned games for auto-add or greyed shortcuts. ADR-0129: one read-only call, on demand,
+-- for the Cartridge page's Xbox link popup (it lists what the signed-in account owns but has not installed, to link by hand).
+--- {}: the signed-in Xbox account's PC games that are not installed here ({ games = { { key, title, inLibraryAs? } }, signedIn, error? }).
+RPC.StoreOwnedXbox = method("StoreOwnedXbox", function(_)
+  local res = store_service.owned_xbox({})
+  logger:info(string.format("[store:xbox] owned list for the link popup: signed-in=%s games=%d", tostring(res.signedIn == true), #(res.games or {})))
+  return res
+end)
 
 --- { appid }: Phase 8 (EXPERIMENTAL) GOG unlocks from Galaxy's database (store_service.gog_achievements).
 RPC.StoreGogAchievements = method("StoreGogAchievements", function(data)

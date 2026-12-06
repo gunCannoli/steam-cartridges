@@ -16,8 +16,8 @@ own components, on the desktop **and** in Big Picture.
   edits always win. Edit any game by hand with Manual Edit.
 - **Artwork:** a Steam match brings the native portrait, hero, logo and wide art; games without one get artwork and a
   proper library icon from SteamGridDB.
-- **Your store games in Steam:** the games Xbox, GOG, Ubisoft Connect, Battle.net, the EA app, Humble, Amazon Games,
-  itch.io and Rockstar installed are added as ready-to-launch shortcuts, with no sign-in.
+- **Your store games in Steam:** the games Xbox, GOG, Ubisoft Connect, Battle.net and the EA app
+  installed are added as ready-to-launch shortcuts, with no sign-in.
 - **Achievements for non-Steam games:** RetroAchievements for ROMs (hashed locally, no extra tools); RPCS3, shadPS4,
   Vita3K and Xenia trophies, with real rarity from Exophase; the Bloodborne PC (with icons from your own dump) and
   Dusklight ports' achievements; Xbox, GOG and Ubisoft achievements with a sign-in, or EA, Battle.net and the others from
@@ -51,7 +51,7 @@ Add the ones you want in Settings › Steam Cartridges › **Add source**.
 
 | Source | What it adds | What you need |
 | --- | --- | --- |
-| Xbox, GOG, Ubisoft Connect, Battle.net, EA app, Humble, Amazon Games, itch.io, Rockstar | The games that launcher installed, as ready-to-launch shortcuts | The launcher installed. No sign-in |
+| Xbox, GOG, Ubisoft Connect, Battle.net, EA app | The games that launcher installed, as ready-to-launch shortcuts | The launcher installed. No sign-in |
 
 **Achievements**
 

@@ -372,8 +372,8 @@ export const backend = {
         return call<{ done?: boolean; onboarded?: boolean; error?: string }>("SetSetupDone", { done: true, onboarded: true, ...info });
     },
     /** Library Setup step 4: every shortcut with its platform verdict and its answer or proposal. Offline. */
-    libraryScan(collections: Record<string, string[]>) {
-        return call<{ games?: WireList<SetupGame>; platforms?: WireList<SetupPlatform>; error?: string }>("LibraryScan", { collections });
+    libraryScan(collections: Record<string, string[]>, opts?: CallOptions) {
+        return call<{ games?: WireList<SetupGame>; platforms?: WireList<SetupPlatform>; error?: string }>("LibraryScan", { collections }, opts);
     },
     /** Library Setup: look one game up (Steam store, RetroAchievements hash, IGDB, ScreenScraper); stores only the proposal. */
     libraryDetect(appid: number, collections: string[], platform?: string) {
