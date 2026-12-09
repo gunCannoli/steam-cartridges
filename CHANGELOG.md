@@ -7,6 +7,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.3-beta] - 2026-12-08
+
+### Added
+
+- **The log says how each emulator's unlocks will reach Steam.** At every Steam start, one `[emulators] setup:` line per
+  emulator your shortcuts use: how many shortcuts and installs, whether its log is set to record unlocks (read from the
+  emulator's own settings, naming any setting still off), how many log files were found, and whether unlocks arrive from
+  the log as they happen (`live=log`) or from the RetroAchievements profile check (`fallback=profile-check`). Xenia's line
+  says whether the shortcuts run Xenia Canary, the only build that saves unlocks. Tool names and counts only, no paths.
+- **Xbox 360 unlocks while you play (Xenia Canary).** Canary saves each unlock to the game's `.gpd` at once; that file is now
+  read every few seconds during your session, so Steam's unlock notification shows in game instead of when the page next
+  opens. The original Xenia build saves no unlocks, so its games stay locked (Achievements.md says so). The session's
+  `[observer] ... watching:` line counts the `.gpd` copies in `trophy-files=`.
+
+### Fixed
+
+- **RetroArch with *Timestamp Log Files* on.** RetroArch then writes a new log per run; the log folder is checked on every
+  read and its newest file read from the start, so a run that began after the game is still followed. The read positions
+  of older runs' files are now dropped, so the plugin's saved positions no longer grow by one entry per RetroArch run.
+- **Achievements.md said Vita3K and Xenia unlocks arrive only when the page opens.** Vita3K's progress file was
+  already read while you play (Vita3K rewrites it at each unlock); the table and the Vita3K section now say so.
+- **Achievements.md and the README matched what the plugin does.** They still said a PC game Steam also sells gets Steam's
+  achievement list (it hasn't since 0.6: a list you can't unlock isn't shown). Achievements.md now covers every source in the
+  order they're asked: a game linked to its Exophase page, store games (Xbox, GOG, Ubisoft Connect, EA app, Battle.net,
+  with or without a sign-in, and when their unlocks arrive), the emulators, RetroAchievements, and achievement packs (the
+  Bloodborne PC and Dusklight ports now sit with them). New sections explain connecting your Exophase profile, linking a
+  game to its Exophase page, and what to do for a PC game Steam also sells.
+
 ## [0.8.2-beta] - 2026-12-08
 
 ### Fixed

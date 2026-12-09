@@ -17,6 +17,7 @@ local M = {}
 local files  = require("achievement_files")
 
 local watch_begin, watch_end -- the session sensor, below
+local xenia_paths              -- [s_appid] = the game's .gpd copies this session (set below)
 
 --- How far each log has been read (byte offset by path), kept on disk so a Steam restart does
 --- not read a whole log again and bring back unlocks a reset cleared (ADR-0054). Loaded on first
@@ -54,6 +55,7 @@ end
 
 --- Tests: forget the offsets held in memory.
 function M._reset_offsets() log_offsets, offsets_dirty = nil, false end
+function M._offset_keys() load_offsets(); local k = {} for p in pairs(log_offsets) do k[#k + 1] = p end table.sort(k) return k end
 
 --- Shortcuts whose sources were asked this session because no schema was stored (ADR-0060): a poll runs every 2 s,
 --- and asking the sources (RetroAchievements: a ROM hash and network) on each one held the backend for every other call.
@@ -230,12 +232,28 @@ function M.newest_retroarch_log(dir)
   local fs_ok, fs = pcall(require, "fs")
   if not (fs_ok and fs and fs.list and fs.is_directory) or not dir or #dir == 0 or not fs.is_directory(dir) then return nil end
   local ok, entries = pcall(fs.list, dir)
-  local newest
+  local newest, count = nil, 0
   for _, entry in ipairs(ok and entries or {}) do
     local name = tostring(entry.name or entry.path or ""):match("([^/\\]+)$") or ""
-    if name:match("^retroarch__%d+_%d+_%d+__%d+_%d+_%d+%.log$") and (not newest or name > newest) then newest = name end
+    if name:match("^retroarch__%d+_%d+_%d+__%d+_%d+_%d+%.log$") then
+      count = count + 1
+      if not newest or name > newest then newest = name end
+    end
   end
-  return newest and (dir .. "/" .. newest) or nil
+  return newest and (dir .. "/" .. newest) or nil, count
+end
+
+--- Drops the saved read offsets of `dir`'s older timestamped RetroArch logs: one is written per run, so without this
+--- log_offsets.json would keep one entry per RetroArch run forever. Only the newest file is ever read again.
+local function prune_timestamped_offsets(dir, keep)
+  load_offsets()
+  local prefix = dir .. "/retroarch__"
+  for k in pairs(log_offsets) do
+    if k ~= keep and k:sub(1, #prefix) == prefix then
+      log_offsets[k] = nil
+      offsets_dirty = true
+    end
+  end
 end
 
 --- RetroArch's log folders: next to the executable, the defaults, and log_dir from retroarch.cfg (":\" expanded)
@@ -319,7 +337,12 @@ function M.log_paths(game_title, sc_match, exe_dir)
     if not seen_dir[key] then
       seen_dir[key] = true
       local dir = (d:gsub("\\", "/"):gsub("/+$", ""))
-      add(M.newest_retroarch_log(dir))
+      -- log_to_file_timestamp: a new file per run, so the folder is listed on every check and its newest file read.
+      local newest = M.newest_retroarch_log(dir)
+      if newest then
+        add(newest)
+        prune_timestamped_offsets(dir, newest)
+      end
       -- log_dir from retroarch.cfg with log_to_file_timestamp off: a plain retroarch.log there (portable installs).
       if #dir > 0 then add(dir .. "/retroarch.log") end
     end
@@ -363,10 +386,98 @@ local function emulator_of(sc_match)
   return ok and name or "other"
 end
 
-local watching = {}
-function M._reset_watching() watching = {} end
+-- ---------- the setup sensor (0.8.3): per emulator, how its RetroAchievements unlocks will reach Steam ----------
 
-watch_begin = function(s_appid, st, sc_match, exe_dir, log_list, port)
+--- Emulators whose RetroAchievements unlocks are read from their log (the log kind each one writes), and the ones that
+--- keep their own progress file.
+local LOG_EMULATORS = { retroarch = "retroarch", dolphin = "dolphin", primehack = "dolphin", ppsspp = "ppsspp",
+  duckstation = "duckstation", pcsx2 = "pcsx2", flycast = "flycast" }
+local FILE_EMULATORS = { rpcs3 = true, shadps4 = true, vita3k = true, xenia = true }
+local MAX_INSTALLS = 8
+
+local function exe_dir_of(sc)
+  local s = tostring(sc.exe or ""):gsub('^"(.*)"$', "%1"):gsub("\\", "/")
+  return s:match("^(.*)/[^/]+$") or ""
+end
+
+--- One line per emulator the shortcuts use: shortcuts, installs, its log setting (read from its own config), the log files
+--- found (RetroArch's timestamped ones counted per folder), and which channel brings unlocks: `live=` the log while you
+--- play, `fallback=` the RetroAchievements profile check. Tool names, counts and setting names only: no path.
+function M.emulator_setup_lines(shortcuts, ra_enabled)
+  local by, order = {}, {}
+  for _, sc in ipairs(shortcuts or {}) do
+    local name = emulator_of(sc)
+    if LOG_EMULATORS[name] or FILE_EMULATORS[name] then
+      local e = by[name]
+      if not e then
+        e = { n = 0, installs = {}, list = {}, canary = 0 }
+        by[name] = e
+        order[#order + 1] = name
+      end
+      e.n = e.n + 1
+      if tostring(sc.exe or ""):lower():find("canary", 1, true) then e.canary = e.canary + 1 end
+      local dir = exe_dir_of(sc)
+      local key = require("platform").is_windows() and dir:lower() or dir
+      if not e.installs[key] and #e.list < MAX_INSTALLS then
+        e.installs[key] = true
+        e.list[#e.list + 1] = { sc = sc, dir = dir }
+      end
+    end
+  end
+  table.sort(order)
+  local fallback = ra_enabled and "profile-check" or "none(RetroAchievements off)"
+  local lines = {}
+  for _, name in ipairs(order) do
+    local e = by[name]
+    if FILE_EMULATORS[name] then
+      local live = "progress-file"
+      local extra = ""
+      if name == "xenia" then
+        extra = string.format(" canary=%d original=%d", e.canary, e.n - e.canary)
+        if e.canary == 0 then live = "none(only Xenia Canary saves unlocks)" end
+      end
+      lines[#lines + 1] = string.format("%s: shortcuts=%d installs=%d%s live=%s", name, e.n, #e.list, extra, live)
+    else
+      -- A shared file or folder (the user-folder one) counts once, however many installs find it.
+      local states, state_seen, files, stamped, file_seen, seen = {}, {}, 0, 0, {}, {}
+      for _, inst in ipairs(e.list) do
+        local st = require("emu_log_setup").state(name, inst.dir)
+        if not state_seen[st] then state_seen[st] = true; states[#states + 1] = st end
+        for _, p in ipairs(M.log_paths(nil, inst.sc, inst.dir)) do
+          local fk = p:gsub("\\", "/"):lower()
+          if M.log_kind(p) == LOG_EMULATORS[name] and not file_seen[fk] then file_seen[fk] = true; files = files + 1 end
+        end
+        if name == "retroarch" then
+          for _, d in ipairs(retroarch_log_dirs(inst.dir, inst.sc)) do
+            local dk = d:gsub("\\", "/"):gsub("/+$", ""):lower()
+            if not seen[dk] then
+              seen[dk] = true
+              local _, n = M.newest_retroarch_log((d:gsub("\\", "/"):gsub("/+$", "")))
+              stamped = stamped + (n or 0)
+            end
+          end
+        end
+      end
+      local state = table.concat(states, "/")
+      local live
+      if name == "flycast" then live = "no(release builds log no unlock line)"
+      elseif state == "on" or state == "n/a" then live = files > 0 and "log" or "no(no log file yet)"
+      elseif state:find("on", 1, true) == 1 and files > 0 then live = "log(some installs)"
+      else live = "no(log setting off)" end
+      lines[#lines + 1] = string.format("%s: shortcuts=%d installs=%d log-setting=%s log-files=%d%s live=%s fallback=%s",
+        name, e.n, #e.list, state == "n/a" and "not-read" or state, files,
+        name == "retroarch" and string.format(" timestamped=%d", stamped) or "", live, fallback)
+    end
+  end
+  return lines
+end
+
+local watching = {}
+--- Xenia's .gpd copies of a running game, found on its first check and kept until it quits.
+xenia_paths = {}
+function M._reset_watching() watching = {}; xenia_paths = {} end
+
+watch_begin = function(s_appid, st, sc_match, exe_dir, log_list, port, progress_files)
   local w = watching[s_appid]
   if w then return w end
   w = { started = os.time(), checks = 0, log_hits = 0, log_new = 0, web_new = 0 }
@@ -386,7 +497,7 @@ watch_begin = function(s_appid, st, sc_match, exe_dir, log_list, port)
       "game %d: watching: source=%s emulator=%s logs=%d (%s) emulator-log=%s trophy-files=%d port=%s web-check=%s",
       s_appid, tostring(st.source or (ra and "retroachievements") or "other"), emulator, #(log_list or {}),
       #kinds > 0 and table.concat(kinds, ",") or "none", require("emu_log_setup").state(emulator, exe_dir or ""),
-      #M.trophy_files(st.schema, sc_match, exe_dir or ""), port and "yes" or "no", web))
+      #M.trophy_files(st.schema, sc_match, exe_dir or "") + (progress_files or 0), port and "yes" or "no", web))
   end)
   return w
 end
@@ -394,6 +505,7 @@ end
 watch_end = function(s_appid)
   local w = watching[s_appid]
   watching[s_appid] = nil
+  xenia_paths[s_appid] = nil
   local ra = require("ra_live").finish(s_appid)
   if not w then return end
   pcall(function()
@@ -455,21 +567,39 @@ function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
     end
   end
 
+  local progress_files = 0 -- Vita3K's and Xenia's own unlock files found (the session line counts them with the trophy files)
+
   -- 2b. Vita3K's own progress file (its layout, not Sony's, so not in trophy_files, which Reset Achievements also reads).
   if st.schema and st.schema.vita_npcommid and sc_match then
     local vita = require("vita3k_trophies")
     local found = vita.find_trophy_dir(sc_match.exe, sc_match.launch_options,
       { npcommid = st.schema.vita_npcommid, names = { sc_match.name } })
     local data = found and file_exists(found.data_path) and read_file(found.data_path) or nil
+    if data then progress_files = progress_files + 1 end
     local parsed = data and vita.parse_tropusr(data) or nil
     for id, info in pairs(type(parsed) == "table" and parsed or {}) do
       candidate_unlocks[id] = info
     end
   end
 
+  -- 2c. Xenia Canary's .gpd for the game, rewritten at each unlock: its copies are found once a session, then read.
+  if st.schema and st.schema.xenia_title_id and sc_match then
+    local xenia = require("xenia_achievements")
+    local paths = xenia_paths[s_appid]
+    if paths == nil then
+      local game = xenia.find_game(sc_match.exe, sc_match.launch_options, sc_match.name or sc_match.appname)
+      paths = (game and game.title_id == st.schema.xenia_title_id) and game.gpds or {}
+      xenia_paths[s_appid] = paths
+    end
+    progress_files = progress_files + #paths
+    for id, info in pairs(xenia.read_unlocks(paths)) do
+      candidate_unlocks[id] = info
+    end
+  end
+
   -- 3. Console-emulator logs, read from where the last check stopped
   local log_list = M.log_paths(game_title, sc_match, exe_dir)
-  local w = watch_begin(s_appid, st, sc_match, exe_dir, log_list, port)
+  local w = watch_begin(s_appid, st, sc_match, exe_dir, log_list, port, progress_files)
   local from = {}
   for _, logpath in ipairs(log_list) do
     local detected = M.scan_log_for_unlocks(logpath)

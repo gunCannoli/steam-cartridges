@@ -31,8 +31,8 @@ simply has no achievements section, and nothing is requested for it.
 | 3 | [Built-in ports](#ported-games-the-plugin-knows) | Bloodborne PC, Dusklight | built into the plugin | the port's own trophy file | while you play |
 | 4 | [RPCS3](#rpcs3-playstation-3) | PlayStation 3 | the game's `TROPHY.TRP` | RPCS3's `TROPUSR.DAT` | while you play |
 | 5 | [shadPS4](#shadps4-playstation-4) | PlayStation 4 | shadPS4's trophy XML | shadPS4's trophy saves | while you play |
-| 6 | [Vita3K](#vita3k-playstation-vita) | PlayStation Vita | Vita3K's copy of the game's trophy data | Vita3K's progress file | when the page opens |
-| 7 | [Xenia](#xenia-xbox-360) | Xbox 360 | the game's Xenia profile (`.gpd`) | the same file | when the page opens |
+| 6 | [Vita3K](#vita3k-playstation-vita) | PlayStation Vita | Vita3K's copy of the game's trophy data | Vita3K's progress file | while you play |
+| 7 | [Xenia](#xenia-xbox-360) | Xbox 360 | the game's Xenia profile (`.gpd`) | the same file, written by Xenia Canary | while you play (Xenia Canary) |
 | 8 | [RetroAchievements](#retroachievements) | ROMs in an emulator | retroachievements.org, found by the ROM's hash | your RetroAchievements profile, and the emulator's log | while you play ([how](#unlocks-while-you-play)) |
 | 9 | [Achievement packs](#achievement-packs) | any other game that writes its own achievement file | your pack file | the file the pack names | while you play |
 
@@ -183,8 +183,22 @@ unlocks:
 Nothing to set up: it uses the same account as the page. An unlock found this way keeps the time the server recorded.
 Turning RetroAchievements off as a source turns this off too.
 
-**Checking which one you get.** Each play session leaves two lines in the plugin log
-(`<your Steam folder>/millennium/config/steam-cartridges/steam-cartridges.log`):
+**Checking which one you get.** Each time Steam starts, the plugin log
+(`<your Steam folder>/millennium/config/steam-cartridges/steam-cartridges.log`) has one line per emulator your shortcuts use,
+read from the emulator's own settings and log folder:
+
+```text
+[emulators] setup: retroarch: shortcuts=40 installs=1 log-setting=on log-files=1 timestamped=5 live=log fallback=profile-check
+[emulators] setup: ppsspp: shortcuts=12 installs=1 log-setting=off(Log-to-file) log-files=0 live=no(log setting off) fallback=profile-check
+[emulators] setup: flycast: shortcuts=8 installs=1 log-setting=no-unlock-line log-files=0 live=no(release builds log no unlock line) fallback=profile-check
+```
+
+`live=log` means unlocks are read from the emulator's log the moment they happen; otherwise the reason is in brackets and
+unlocks come from the profile check (`fallback=`). With RetroArch's *Timestamp Log Files* on, RetroArch writes a new log per
+run: the whole log folder is checked every few seconds and the newest file is read, so a run that started after the game
+did is still picked up (`timestamped=` counts the files found).
+
+Each play session then leaves two lines:
 
 ```text
 [observer] game 1234567890: watching: source=retroachievements emulator=dolphin logs=0 (none) emulator-log=off(WriteToFile,Verbosity<Info,RetroAchievements-log-type) ... web-check=every 120s (key=yes) and at quit
@@ -251,13 +265,17 @@ the same on Windows and Linux.
    usual place (`%APPDATA%\Vita3K\Vita3K`; `~/.local/share/Vita3K/Vita3K` on Linux, also inside a Flatpak). With several
    user profiles, the one `config.yml` names, else the first, is read.
 
-Unlocks are read when the game's page opens; this source has no live in-game watcher yet. It is built from Vita3K's source
+Unlocks show while you play: Vita3K rewrites its progress file (`TROPUSR.DAT`) at each unlock, and the file is read every
+few seconds during your session. It is built from Vita3K's source
 and PlayniteAchievements' reader and not yet tested on a real installation; please report what you see.
 
 ## Xenia (Xbox 360)
 
-For Xbox 360 games in [Xenia](https://xenia.jp) (Canary included). The list, texts, icons and gamerscore come from the
-game's profile file, which Xenia writes when the game runs; no sign-in, nothing is sent anywhere.
+For Xbox 360 games in [Xenia](https://xenia.jp). The list, texts, icons and gamerscore come from the game's profile file,
+which Xenia writes when the game runs; no sign-in, nothing is sent anywhere.
+
+**Unlocks need Xenia Canary.** Canary saves an unlock to the game's `.gpd` the moment it happens, and that file is read every
+few seconds while you play. The original Xenia build does not save unlocks at all, so with it the list shows but stays locked.
 
 ### What you need
 
@@ -358,7 +376,7 @@ achievements arrive a moment later. **Unlink** on either card undoes the link.
   hashes).
 - **RetroAchievements unlocks appear a few minutes late, or only when the game closes:** that is the profile check (see
   [Unlocks while you play](#unlocks-while-you-play)). For unlocks the moment they happen, turn on the emulator's log (the
-  table there says which settings); the log line `emulator-log=off(...)` names what is missing.
+  table there says which settings); the `[emulators] setup:` line at Steam start and the `emulator-log=off(...)` line of a session name what is missing.
 - **A store or Exophase game shows its list but nothing unlocked:** check that your Exophase profile is public and has
   that platform's account linked, and that Exophase shows the game on your profile (play it once after linking the
   account). With a store sign-in, check that its account still reads **Synced** (**Expired** means sign in again).

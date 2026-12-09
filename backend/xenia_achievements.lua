@@ -225,6 +225,25 @@ function M.build_achievements(parsed, icon_url)
   return list_out, unlocks
 end
 
+--- The player's unlocks in a game's .gpd copies, for the in-game observer: { [id] = { unlocked_time } }, the earliest
+--- time across copies. Xenia Canary rewrites the title's .gpd at each unlock (UserTracker::UnlockAchievement ->
+--- FlushUserData -> WriteGpd, read 2026-12-08), so reading it during play shows an unlock within seconds. Upstream Xenia
+--- records no achievement at all (XGIUserWriteAchievements only logs). `paths`: the .gpd files (find_game's `gpds`).
+function M.read_unlocks(paths)
+  local merged = {}
+  for _, path in ipairs(paths or {}) do
+    local parsed = M.parse_gpd(utils.read_file(path) or "")
+    if parsed then
+      local _, unlocks = M.build_achievements(parsed, nil)
+      for id, u in pairs(unlocks) do
+        local cur = merged[id]
+        if not cur or (u.unlocked_time and u.unlocked_time < cur.unlocked_time) then merged[id] = u end
+      end
+    end
+  end
+  return merged
+end
+
 -- ---------- finding the files ----------
 
 local function tokens(exe, launch_options)

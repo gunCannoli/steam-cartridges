@@ -247,6 +247,15 @@ local function on_load()
     end
     plog.event("startup", "emulators: " .. table.concat(parts, ", "))
   end)
+  -- Per emulator the shortcuts use: is its log set to record unlocks, which log files exist, and whether unlocks arrive
+  -- from the log while you play or only from the RetroAchievements profile check (ADR-0133).
+  pcall(function()
+    local list = paths and paths.shortcuts and require("shortcuts").parse(paths.shortcuts) or {}
+    local ra_on = require("retroachievements").enabled()
+    local lines = require("achievements_observer").emulator_setup_lines(list, ra_on)
+    if #lines == 0 then plog.event("emulators", "setup: no shortcut runs a known emulator") end
+    for _, line in ipairs(lines) do plog.event("emulators", "setup: " .. line) end
+  end)
   pcall(function()
     local parts = {}
     for _, p in ipairs(require("native_ports").status(require("registry").entries() or {})) do
