@@ -182,7 +182,7 @@ the new lines every 2 seconds, so an unlock shows within seconds. Most emulators
 | Emulator | Real time? | Turn on | The log Steam Cartridges reads |
 | --- | --- | --- | --- |
 | RetroArch | yes | *Settings → Logging*: **Logging Verbosity** and **Log to File** (keep *Frontend Logging Level* at *1 (Info)*, the default) | `logs/retroarch.log` or the timestamped `retroarch__….log` in RetroArch's folder, or in the folder set in *Log Directory* |
-| Dolphin | yes | *View → Show Log Configuration*: **Write to File**, *Verbosity* **Info**, and the **RetroAchievements** (Achievements) log type | `User/Logs/dolphin.log` (next to a portable Dolphin, else in `Documents/Dolphin Emulator` or `%APPDATA%\Dolphin Emulator`) |
+| Dolphin | yes | *View → Show Log Configuration*: **Write to File** (under *Logger Outputs*), *Verbosity* **Info**, and tick **Achievements (RetroAchievements)** under *Log Types* | `Logs/dolphin.log` in the user folder Dolphin uses: `User` next to a portable Dolphin (with `portable.txt`), the folder set in Dolphin's registry key, `Documents/Dolphin Emulator` if it exists, else `%APPDATA%\Dolphin Emulator`; on Linux `~/.local/share/dolphin-emu` |
 | PPSSPP | yes | *Settings → Tools → Developer tools*: **Log to file**, and in *Logging channels* set **Achievements** to **Info** | `PSP/SYSTEM/DUMP/log.txt` in PPSSPP's `memstick` folder (portable) or `Documents/PPSSPP` |
 | DuckStation, PCSX2 | yes | their log file | `duckstation.log`, PCSX2's `logs/emulog.txt`, in their usual folders or next to the emulator |
 | Flycast | no | nothing to turn on: its released builds leave unlock lines out of their log | — |

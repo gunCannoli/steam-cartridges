@@ -13,6 +13,10 @@
     "%LOCALAPPDATA%/bbhost/data/trophies.txt",
     "{game}/data/trophies.txt"
   ],
+  "groups": [
+    { "id": 0, "name": "", "order": 0 },
+    { "id": 1, "name": "The Old Hunters", "order": 1 }
+  ],
   "achievements": [
     { "name": "Bloodborne", "description": "All trophies acquired. Hats off!", "platinum": true, "rarity": 22.24 },
     { "name": "Yharnam Sunrise", "description": "You lived through the hunt, and saw another day.", "hidden": true, "rarity": 28.31 },
@@ -48,11 +52,11 @@
     { "name": "Chalice of Pthumeru", "description": "Acquire the Chalice of Pthumeru that seals the catacombs that form a web deep below Yharnam.", "rarity": 56.08 },
     { "name": "Chalice of Ailing Loran", "description": "Acquire the Chalice of Ailing Loran that seals the tragic land lost to the sands.", "hidden": true, "rarity": 41.48 },
     { "name": "Chalice of Isz", "description": "Acquire the Great Chalice of Isz that seals the home of the cosmic kin.", "hidden": true, "rarity": 36.93 },
-    { "name": "Old Hunter's Essence", "description": "Acquire all old hunter weapons.", "rarity": 32.10 },
-    { "name": "Orphan of Kos", "description": "Defeat Great One: Orphan of Kos.", "hidden": true, "rarity": 42.71 },
-    { "name": "Ludwig, the Holy Blade", "description": "Defeat the beast that was once Ludwig, the Holy Blade.", "hidden": true, "rarity": 49.88 },
-    { "name": "Lady Maria of the Astral Clocktower", "description": "Defeat Lady Maria of the Astral Clocktower.", "hidden": true, "rarity": 47.13 },
-    { "name": "Living Failures", "description": "Defeat the failed attempts to become Great Ones.", "hidden": true, "rarity": 47.65 },
-    { "name": "Laurence, the First Vicar", "description": "Defeat the beast that was once Laurence, the First Vicar.", "hidden": true, "rarity": 40.22 }
+    { "name": "Old Hunter's Essence", "description": "Acquire all old hunter weapons.", "rarity": 32.06, "group_id": 1 },
+    { "name": "Orphan of Kos", "description": "Defeat Great One: Orphan of Kos.", "hidden": true, "rarity": 42.69, "group_id": 1 },
+    { "name": "Ludwig, the Holy Blade", "description": "Defeat the beast that was once Ludwig, the Holy Blade.", "hidden": true, "rarity": 49.85, "group_id": 1 },
+    { "name": "Lady Maria of the Astral Clocktower", "description": "Defeat Lady Maria of the Astral Clocktower.", "hidden": true, "rarity": 47.10, "group_id": 1 },
+    { "name": "Living Failures", "description": "Defeat the failed attempts to become Great Ones.", "hidden": true, "rarity": 47.62, "group_id": 1 },
+    { "name": "Laurence, the First Vicar", "description": "Defeat the beast that was once Laurence, the First Vicar.", "hidden": true, "rarity": 40.20, "group_id": 1 }
   ]
 }

@@ -1508,6 +1508,7 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key, opts)
           total = #achievements,
           fetched_at = os.time(),
           hardcore = is_hardcore,
+          subsets_checked = not (opts and opts.skip_subsets) or nil,
           achievements = achievements,
         }
         if not (opts and opts.skip_subsets) and not schema.parent_game_id then
@@ -1561,12 +1562,22 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key, opts)
   local hs = { h_val, 1 - h_val }
   local patch = patch_get(gid)
   -- The list of a set changes rarely: one stored in the last 7 days (this game's other shortcut, or the last refresh) is reused,
-  -- so only the unlocks are asked. A fetch the user forces (M.refetch_list) skips this.
+  -- so only the unlocks are asked. Pre-groups schemas (subsets_checked ~= true) fetch patch once to discover subsets.
+  -- A fetch the user forces (M.refetch_list) skips this.
   if not patch and not M.refetch_list then
     local stored = store.get_schema("ra_" .. tostring(gid))
-    if type(stored) == "table" and type(stored.achievements) == "table" and #stored.achievements > 0
-        and os.time() - (tonumber(stored.fetched_at) or 0) < 7 * 86400 then
-      patch = { Title = stored.title, Achievements = {}, __stored = stored.achievements }
+    local can_reuse = type(stored) == "table" and type(stored.achievements) == "table" and #stored.achievements > 0
+      and os.time() - (tonumber(stored.fetched_at) or 0) < 7 * 86400
+      and ((opts and opts.skip_subsets) or stored.subsets_checked == true)
+    if can_reuse then
+      patch = {
+        Title = stored.title,
+        ConsoleID = stored.console_id,
+        Achievements = {},
+        __stored = stored.achievements,
+        __stored_groups = stored.groups,
+        __stored_subset_ids = stored.ra_subset_ids,
+      }
       note(string.format("game %d: stored list reused (%d achievements, no patch request)", gid, #stored.achievements))
     end
   end
@@ -1650,18 +1661,24 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key, opts)
     total = #achievements,
     fetched_at = os.time(),
     hardcore = is_hardcore,
+    subsets_checked = not (opts and opts.skip_subsets) or nil,
+    groups = patch.__stored_groups,
+    ra_subset_ids = patch.__stored_subset_ids,
     achievements = achievements,
   }
   if not (opts and opts.skip_subsets) then
     local cands = {}
-    if opts and type(opts.subset_ids) == "table" and #opts.subset_ids > 0 then
-      for _, s in ipairs(opts.subset_ids) do
+    local known_subsets = (opts and type(opts.subset_ids) == "table" and #opts.subset_ids > 0) and opts.subset_ids
+      or (type(patch.__stored_subset_ids) == "table" and #patch.__stored_subset_ids > 0 and patch.__stored_subset_ids)
+      or nil
+    if known_subsets then
+      for _, s in ipairs(known_subsets) do
         local sid = type(s) == "table" and tonumber(s.id) or tonumber(s)
         if sid and sid > 0 then
           cands[#cands + 1] = { game_id = sid, name = type(s) == "table" and s.name or nil, kind = type(s) == "table" and s.kind or "bonus" }
         end
       end
-    elseif schema.console_id and schema.console_id > 0 and #schema.title > 0 then
+    elseif not patch.__stored and schema.console_id and schema.console_id > 0 and #schema.title > 0 then
       local gl = games_list(schema.console_id)
       cands = M.find_subsets_in_list(gl, schema.title, gid)
     end

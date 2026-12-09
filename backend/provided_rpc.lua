@@ -257,13 +257,18 @@ local function steam_icons_ok(native, steam)
   return served
 end
 
---- Steam's list for a native app: stored, else fetched and stored.
+--- Steam's list for a native app: stored (when at current SCHEMA_VERSION), else fetched and stored.
+--- Rebuilds pre-groups v2 schemas once on next store sync, falling back to the cached copy if offline.
 local function steam_list(native)
+  local ss = require("steam_schema")
   local s = ach_store.get_schema(native)
-  if s then return s end
-  local fetched = (M.deps.steam_fetch or require("steam_schema").fetch)(native)
-  if fetched then ach_store.save_schema(native, fetched) end
-  return fetched
+  if s and (tonumber(s.version) or 0) >= ss.SCHEMA_VERSION and s.unreadable ~= true then return s end
+  local fetched = (M.deps.steam_fetch or ss.fetch)(native)
+  if fetched then
+    ach_store.save_schema(native, fetched)
+    return fetched
+  end
+  return s
 end
 
 --- { appid, source, provider, key, schema = { achievements }, unlocks = { [id] = unix }, native? }: the player's

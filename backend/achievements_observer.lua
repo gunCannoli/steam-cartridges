@@ -440,9 +440,12 @@ function M.emulator_setup_lines(shortcuts, ra_enabled)
     else
       -- A shared file or folder (the user-folder one) counts once, however many installs find it.
       local states, state_seen, files, stamped, file_seen, seen = {}, {}, 0, 0, {}, {}
+      local sources, source_seen = {}, {}
       for _, inst in ipairs(e.list) do
         local st = require("emu_log_setup").state(name, inst.dir)
         if not state_seen[st] then state_seen[st] = true; states[#states + 1] = st end
+        local src = require("emu_log_setup").config_source(name, inst.dir)
+        if src and not source_seen[src] then source_seen[src] = true; sources[#sources + 1] = src end
         for _, p in ipairs(M.log_paths(nil, inst.sc, inst.dir)) do
           local fk = p:gsub("\\", "/"):lower()
           if M.log_kind(p) == LOG_EMULATORS[name] and not file_seen[fk] then file_seen[fk] = true; files = files + 1 end
@@ -464,8 +467,9 @@ function M.emulator_setup_lines(shortcuts, ra_enabled)
       elseif state == "on" or state == "n/a" then live = files > 0 and "log" or "no(no log file yet)"
       elseif state:find("on", 1, true) == 1 and files > 0 then live = "log(some installs)"
       else live = "no(log setting off)" end
-      lines[#lines + 1] = string.format("%s: shortcuts=%d installs=%d log-setting=%s log-files=%d%s live=%s fallback=%s",
-        name, e.n, #e.list, state == "n/a" and "not-read" or state, files,
+      lines[#lines + 1] = string.format("%s: shortcuts=%d installs=%d log-setting=%s%s log-files=%d%s live=%s fallback=%s",
+        name, e.n, #e.list, state == "n/a" and "not-read" or state,
+        #sources > 0 and (" config=" .. table.concat(sources, "/")) or "", files,
         name == "retroarch" and string.format(" timestamped=%d", stamped) or "", live, fallback)
     end
   end

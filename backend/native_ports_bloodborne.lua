@@ -52,12 +52,12 @@ for _, t in ipairs({
   { 31, "B", false, false, 56.08, "Chalice of Pthumeru", "Acquire the Chalice of Pthumeru that seals the catacombs that form a web deep below Yharnam." },
   { 32, "B", false, true, 41.48, "Chalice of Ailing Loran", "Acquire the Chalice of Ailing Loran that seals the tragic land lost to the sands." },
   { 33, "B", false, true, 36.93, "Chalice of Isz", "Acquire the Great Chalice of Isz that seals the home of the cosmic kin." },
-  { 34, "G", true, false, 32.10, "Old Hunter's Essence", "Acquire all old hunter weapons." },
-  { 35, "S", true, true, 42.71, "Orphan of Kos", "Defeat Great One: Orphan of Kos." },
-  { 36, "B", true, true, 49.88, "Ludwig, the Holy Blade", "Defeat the beast that was once Ludwig, the Holy Blade." },
-  { 37, "B", true, true, 47.13, "Lady Maria of the Astral Clocktower", "Defeat Lady Maria of the Astral Clocktower." },
-  { 38, "B", true, true, 47.65, "Living Failures", "Defeat the failed attempts to become Great Ones." },
-  { 39, "B", true, true, 40.22, "Laurence, the First Vicar", "Defeat the beast that was once Laurence, the First Vicar." },
+  { 34, "G", true, false, 32.06, "Old Hunter's Essence", "Acquire all old hunter weapons." },
+  { 35, "S", true, true, 42.69, "Orphan of Kos", "Defeat Great One: Orphan of Kos." },
+  { 36, "B", true, true, 49.85, "Ludwig, the Holy Blade", "Defeat the beast that was once Ludwig, the Holy Blade." },
+  { 37, "B", true, true, 47.10, "Lady Maria of the Astral Clocktower", "Defeat Lady Maria of the Astral Clocktower." },
+  { 38, "B", true, true, 47.62, "Living Failures", "Defeat the failed attempts to become Great Ones." },
+  { 39, "B", true, true, 40.20, "Laurence, the First Vicar", "Defeat the beast that was once Laurence, the First Vicar." },
 }) do
   GAME.trophies[#GAME.trophies + 1] = { id = t[1], grade = t[2], dlc = t[3], hidden = t[4], global_pct = t[5], name = t[6], description = t[7] }
 end

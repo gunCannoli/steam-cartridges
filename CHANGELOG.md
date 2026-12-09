@@ -20,10 +20,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
     Base Game set and refreshes unlocks for both.
   - **RPCS3, shadPS4 & Vita3K:** reads PlayStation `<group>` and trophy `gid` attributes from `TROPCONF.SFM` / `TROP.XML` (with
     localized DLC names from `TROP.SFM`).
-  - **Bloodborne PC (built-in port):** splits Base Game (34 trophies) and *The Old Hunters* (6 trophies).
+  - **Bloodborne PC (built-in port & shipped pack):** splits Base Game (34 trophies) and *The Old Hunters* (6 trophies).
   - **Xbox:** groups achievements when Xbox Live returns distinct `titleAssociations`.
   - **Achievement packs:** supports optional top-level `groups` (`[{ id, name, order? }]`) and per-achievement `group_id` fields
     (documented in `Achievement-Packs.md` and `Achievements.md`).
+  - **Automatic next-fetch migration:** existing cached Exophase links (reusing already-downloaded local icons), RetroAchievements
+    games, and Xbox/store games covered by Steam automatically upgrade to Achievement Sets on their next refresh, keeping all
+    existing unlocks and falling back safely if offline.
 - **Live-log setup hints in Settings → Achievements → Emulators.** The Emulator Status popup now shows whether each detected
   emulator (RetroArch, Dolphin, PPSSPP, Flycast) has live unlock logging active and, when off, names the exact emulator settings
   to turn on.
@@ -47,6 +50,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   Your Screenshots, and recent Your Achievements).
 - **Portable PPSSPP config and log discovery on Windows.** Now reads `installed.txt` (custom `memstick` paths) and also checks
   `%APPDATA%\PPSSPP`, OneDrive-redirected `Documents`, and `<exe_dir>\PSP\SYSTEM` for `ppsspp.ini` and `DUMP\log.txt`.
+- **Dolphin's log settings are read from the folder Dolphin itself uses.** The live-log check now follows Dolphin's own order:
+  a `User` folder next to `Dolphin.exe` only when `portable.txt` (or Dolphin's portable registry setting) says so, then the
+  user folder set in the registry, then `Documents\Dolphin Emulator`, then `%APPDATA%\Dolphin Emulator` (on Linux:
+  `portable.txt`, `$DOLPHIN_EMU_USERPATH`, `~/.dolphin-emu`, then `~/.config/dolphin-emu`). A leftover `User` folder no
+  longer hides the real settings, and the log's `[emulators] setup: dolphin:` line names which one was read (`config=`).
 
 ## [0.8.3-beta] - 2026-12-08
 

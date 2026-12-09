@@ -92,17 +92,27 @@ local function exophase_link(appid)
 end
 
 M.EXOPHASE_UNLOCKS_S = 10 * 60
+--- 2: Exophase schema parsed with Achievement Sets (`groups` + `group_id`); v1 schemas migrate once on next fetch.
+M.EXOPHASE_SCHEMA_VERSION = 2
 local exo_unlocks_at = {} -- [appid] = os.time() of the last ask this session (the first view of a session always asks)
 function M._exo_reset() exo_unlocks_at = {} end
 
---- The list of a link that lost it, read again from its page (an Xbox/Steam/PC page is ".../achievements/", a
---- PlayStation one ".../trophies/"). Returns the schema or nil, why.
+--- The list of a link that lost it or needs a schema migration, read again from its page (an Xbox/Steam/PC page is
+--- ".../achievements/", a PlayStation one ".../trophies/"). Reuses already-local icons from `st.schema`.
+--- Returns the schema or nil, why.
 local function exophase_rebuild(appid, st)
   local slug = st.schema_appid:match("^exo_(.+)$")
   local page_fn = M.deps.exophase_page or require("exophase_rarity").page
   local page, why
-  for _, kind in ipairs({ "achievements", "trophies" }) do
-    page, why = page_fn("https://www.exophase.com/game/" .. slug .. "/" .. kind .. "/")
+  local urls = {}
+  if type(st.schema) == "table" and type(st.schema.exophase_url) == "string" and st.schema.exophase_url ~= "" then
+    urls[#urls + 1] = st.schema.exophase_url
+  else
+    urls[#urls + 1] = "https://www.exophase.com/game/" .. slug .. "/achievements/"
+    urls[#urls + 1] = "https://www.exophase.com/game/" .. slug .. "/trophies/"
+  end
+  for _, url in ipairs(urls) do
+    page, why = page_fn(url)
     if page then break end
   end
   if not page then
@@ -114,10 +124,10 @@ local function exophase_rebuild(appid, st)
     local m = require("steam_store_store").get_mapping(appid)
     native_appid = m and tonumber(m.steam_appid) or nil
   end)
-  local key, schema, made, failed = M.exophase_schema(page, native_appid)
+  local key, schema, made, failed, reused = M.exophase_schema(page, native_appid, st.schema)
   store.save_schema_and_sync(appid, key, schema, st.unlocks or {}, "exophase")
-  require("plog").event("ach", string.format("game %s: Exophase link's list read again from its page: awards=%d groups=%d icons made=%d failed=%d",
-    tostring(appid), schema.total, schema.groups and #schema.groups or 0, made, failed))
+  require("plog").event("ach", string.format("game %s: Exophase link's list read again from its page: v=%d awards=%d groups=%d icons made=%d failed=%d reused=%d",
+    tostring(appid), tonumber(schema.schema_version) or 0, schema.total, schema.groups and #schema.groups or 0, made, failed, reused or 0))
   return schema
 end
 
@@ -160,6 +170,13 @@ local SOURCES = {
         schema, err = exophase_rebuild(appid, st)
         if not schema then return nil, err end
         st = store.get_state(appid)
+      elseif not (ctx and ctx.local_only) and (tonumber(schema.schema_version) or 0) < M.EXOPHASE_SCHEMA_VERSION then
+        -- One-time next-fetch migration of pre-groups Exophase schemas; keeps existing schema & unlocks if offline.
+        local rebuilt = exophase_rebuild(appid, st)
+        if rebuilt then
+          schema = rebuilt
+          st = store.get_state(appid)
+        end
       end
       -- Icons the link's save had no time for are written a batch per refresh (a save converts only a few seconds' worth:
       -- Millennium ends an RPC after 30 s, and a 37-icon list took 35 s).
@@ -607,14 +624,31 @@ function M.enrich_exophase_dlc_appids(groups, steam_groups, game_title)
 end
 
 --- An Exophase page as a stored list (its icons stay on Exophase's address until written: a first batch now, the rest
---- a batch per refresh). Returns key, schema, made, failed.
-function M.exophase_schema(page, native_appid)
+--- a batch per refresh). When `prev_schema` is given, already-local icons (`steamloopback.host` / `data:`) are reused.
+--- Returns key, schema, made, failed, reused.
+function M.exophase_schema(page, native_appid, prev_schema)
   local key = "exo_" .. tostring(page.slug)
-  local list = {}
+  local prev_icons = {}
+  if type(prev_schema) == "table" and type(prev_schema.achievements) == "table" then
+    for _, pa in ipairs(prev_schema.achievements) do
+      local ic = type(pa) == "table" and type(pa.icon) == "string" and pa.icon or ""
+      if ic:find("^https://steamloopback%.host/", 1, false) or ic:find("^data:", 1, false) then
+        prev_icons[tostring(pa.id)] = ic
+      end
+    end
+  end
+  local list, reused = {}, 0
   for _, a in ipairs(page.awards or {}) do
+    local id = tostring(a.id)
+    local icon = prev_icons[id]
+    if icon then
+      reused = reused + 1
+    else
+      icon = tostring(a.icon or "")
+    end
     list[#list + 1] = {
-      id = tostring(a.id), name = tostring(a.name or a.id), description = tostring(a.description or ""),
-      icon = tostring(a.icon or ""), icon_locked = "", hidden = a.hidden == true, global_pct = tonumber(a.global_pct),
+      id = id, name = tostring(a.name or a.id), description = tostring(a.description or ""),
+      icon = icon, icon_locked = "", hidden = a.hidden == true, global_pct = tonumber(a.global_pct),
       group_id = type(a.group_id) == "number" and a.group_id or nil,
     }
   end
@@ -634,8 +668,16 @@ function M.exophase_schema(page, native_appid)
     end
     -- Optional Steam DLC AppID enrichment when the shortcut has a Steam mapping (e.g. Old World + Exophase).
     local nid = tonumber(native_appid) or 0
-    if nid > 0 and (tostring(page.slug or ""):match("%-steam$") or nid > 0) then
+    if nid > 0 then
+      local ss = require("steam_schema")
       local steam_s = store.get_schema(nid)
+      if (not steam_s or (tonumber(steam_s.version) or 0) < ss.SCHEMA_VERSION) and tostring(page.slug or ""):match("%-steam$") then
+        local ok_f, fetched = pcall(M.deps.steam_fetch or ss.fetch, nid)
+        if ok_f and type(fetched) == "table" then
+          store.save_schema(nid, fetched)
+          steam_s = fetched
+        end
+      end
       if type(steam_s) == "table" and type(steam_s.groups) == "table" and #steam_s.groups > 0 then
         M.enrich_exophase_dlc_appids(groups, steam_s.groups, page.title)
       end
@@ -644,9 +686,10 @@ function M.exophase_schema(page, native_appid)
   local schema = {
     title = tostring(page.title or page.slug), total = #list, achievements = list, platform = page.platform,
     groups = groups, exophase_url = page.url, fetched_at = os.time(), icon_key = key,
+    schema_version = M.EXOPHASE_SCHEMA_VERSION,
   }
   local made, failed = M.exophase_icons(schema)
-  return key, schema, made, failed
+  return key, schema, made, failed, reused
 end
 
 --- PreviewExophaseSource: a title (Exophase's search, every platform) or a page address (that page), nothing saved.

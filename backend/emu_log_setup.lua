@@ -4,7 +4,8 @@
 --- a few minutes later. This reads each emulator's own settings, checked against its source code (2026-12-08):
 ---
 ---   retroarch  retroarch.cfg  log_to_file = "true", log_verbosity = "true", frontend_log_level <= 1 (Info, the default)
----   dolphin    Logger.ini     [Options] WriteToFile = True and Verbosity >= 4 (Info; default 1), [Logs] RetroAchievements = True.
+---   dolphin    Logger.ini     [Options] WriteToFile = True and Verbosity >= 4 (Info; default 1), [Logs] RetroAchievements = True;
+---              the file is the one Dolphin itself picks (dolphin_config: portable.txt, registry, Documents, AppData).
 ---              Release builds keep Info lines; rc_client's "Awarding achievement N: title" is logged at Info.
 ---   ppsspp     ppsspp.ini     [General] FileLogging = True (Developer tools > Log to file), [Log] AchievementsLevel >= 4
 ---              (unset reads as errors only). The file is PSP/SYSTEM/DUMP/log.txt in the memstick folder.
@@ -52,20 +53,6 @@ end
 
 local function env(name) return require("platform").getenv(name) or "" end
 
-local function candidates(exe_dir, portable_rels, windows_rels, linux_rels)
-  local plat = require("platform")
-  local out = {}
-  if exe_dir and #exe_dir > 0 then
-    for _, rel in ipairs(portable_rels) do out[#out + 1] = exe_dir .. rel end
-  end
-  if plat.is_windows() then
-    for _, rel in ipairs(windows_rels) do out[#out + 1] = rel end
-  else
-    for _, p in ipairs(plat.locate(linux_rels, function() return false end) or {}) do out[#out + 1] = p end
-  end
-  return out
-end
-
 --- Where PPSSPP keeps its memstick folder (portable next to the exe, custom path in installed.txt, Documents/OneDrive, AppData).
 local function ppsspp_memstick_dirs(exe_dir)
   local plat = require("platform")
@@ -102,16 +89,9 @@ end
 
 --- Where each emulator keeps the settings file read here (portable install first).
 function M.settings_paths(emulator, exe_dir)
-  local prof = env("USERPROFILE")
-  local docs = #prof > 0 and (prof .. "/Documents") or ""
-  local onedrive_docs = #prof > 0 and (prof .. "/OneDrive/Documents") or ""
-  if emulator == "dolphin" then
-    local win = {}
-    if #docs > 0 then win[#win + 1] = docs .. "/Dolphin Emulator/Config/Logger.ini" end
-    if #onedrive_docs > 0 then win[#win + 1] = onedrive_docs .. "/Dolphin Emulator/Config/Logger.ini" end
-    local appdata = env("APPDATA")
-    if #appdata > 0 then win[#win + 1] = appdata .. "/Dolphin Emulator/Config/Logger.ini" end
-    return candidates(exe_dir, { "/User/Config/Logger.ini" }, win, { "dolphin-emu/Logger.ini" })
+  if emulator == "dolphin" or emulator == "primehack" then
+    local path = M.dolphin_config(exe_dir)
+    return path and { path } or {}
   elseif emulator == "ppsspp" then
     local plat = require("platform")
     local out = {}
@@ -137,6 +117,84 @@ function M.ppsspp_log_paths(exe_dir)
     end
   end
   return out
+end
+
+--- Injectable for tests: file / folder tests and Dolphin's registry values (nil = the real ones).
+M.deps = {
+  is_file = nil, -- fun(path) -> boolean
+  is_dir = nil,  -- fun(path) -> boolean
+  reg = nil,     -- fun() -> { LocalUserConfig = "0x1", UserConfigPath = "<dir>" } (HKCU\Software\Dolphin Emulator)
+}
+
+local function is_file(p)
+  if M.deps.is_file then return M.deps.is_file(p) end
+  local f = io.open(p, "rb")
+  if f then f:close() return true end
+  return false
+end
+
+local function is_dir(p)
+  if M.deps.is_dir then return M.deps.is_dir(p) end
+  local ok_fs, fs = pcall(require, "fs")
+  if not ok_fs or type(fs) ~= "table" or type(fs.is_directory) ~= "function" then return false end
+  local ok, res = pcall(fs.is_directory, p)
+  return ok and res == true
+end
+
+local function dolphin_reg()
+  if M.deps.reg then return M.deps.reg() or {} end
+  local ok, keys = pcall(function() return require("reg_read").query("HKCU\\Software\\Dolphin Emulator") end) -- os-ok: Dolphin's own key, Windows only
+  return ok and type(keys) == "table" and keys[""] or {}
+end
+
+local function strip(d) return (tostring(d or ""):gsub("\\", "/"):gsub("/+$", "")) end
+
+--- The Logger.ini Dolphin itself reads, and where that came from (a token for the log, never a path), following
+--- UICommon::SetUserDirectory (dolphin-emu master, read 2026-12-09). Windows: portable.txt or the registry's LocalUserConfig ->
+--- <exe>/User; the registry's UserConfigPath; Documents/Dolphin Emulator when that folder exists; %APPDATA%/Dolphin Emulator;
+--- else <exe>/User. Linux: portable.txt -> <exe>/User; $DOLPHIN_EMU_USERPATH; ~/.dolphin-emu; else XDG config/dolphin-emu.
+--- Returns path, source ("portable", "registry", "documents", "appdata", "exe-default", "env", "home-dir", "xdg", "none").
+function M.dolphin_config(exe_dir)
+  local plat = require("platform")
+  local exe = strip(exe_dir)
+  local portable = #exe > 0 and is_file(exe .. "/portable.txt")
+  if plat.is_windows() then
+    if portable then return exe .. "/User/Config/Logger.ini", "portable" end
+    local reg = dolphin_reg()
+    local local_flag = tonumber(reg.LocalUserConfig or "") or 0
+    if local_flag ~= 0 and #exe > 0 then return exe .. "/User/Config/Logger.ini", "portable" end
+    local custom = strip(reg.UserConfigPath)
+    if #custom > 0 then return custom .. "/Config/Logger.ini", "registry" end
+    local prof = strip(env("USERPROFILE"))
+    if #prof > 0 then
+      for _, docs in ipairs({ prof .. "/Documents", prof .. "/OneDrive/Documents" }) do
+        if is_dir(docs .. "/Dolphin Emulator") then return docs .. "/Dolphin Emulator/Config/Logger.ini", "documents" end
+      end
+    end
+    local appdata = strip(env("APPDATA"))
+    if #appdata > 0 then return appdata .. "/Dolphin Emulator/Config/Logger.ini", "appdata" end
+    if #exe > 0 then return exe .. "/User/Config/Logger.ini", "exe-default" end
+    return nil, "none"
+  end
+  if portable then return exe .. "/User/Config/Logger.ini", "portable" end
+  local userpath = strip(env("DOLPHIN_EMU_USERPATH"))
+  if #userpath > 0 then return userpath .. "/Config/Logger.ini", "env" end
+  local home = strip(plat.home())
+  if #home > 0 and not plat.is_flatpak() and is_dir(home .. "/.dolphin-emu") then
+    return home .. "/.dolphin-emu/Config/Logger.ini", "home-dir"
+  end
+  local found = plat.locate({ "dolphin-emu/Logger.ini" }, function() return false end) or {}
+  if found[1] then return found[1], "xdg" end
+  return nil, "none"
+end
+
+--- Where the settings of `emulator` came from, for the setup log line (Dolphin only; nil for the others).
+function M.config_source(emulator, exe_dir)
+  if emulator == "dolphin" or emulator == "primehack" then
+    local _, source = M.dolphin_config(exe_dir)
+    return source
+  end
+  return nil
 end
 
 --- From the settings text: the token for the log line.
@@ -179,7 +237,8 @@ function M.state(emulator, exe_dir)
     if not ok or type(conf) ~= "table" then return "no-config" end
     return M.retroarch_state(conf)
   elseif emulator == "dolphin" or emulator == "primehack" then
-    return M.dolphin_state(first_existing(M.settings_paths("dolphin", exe_dir)))
+    local path = M.dolphin_config(exe_dir)
+    return M.dolphin_state(path and read(path) or nil)
   elseif emulator == "ppsspp" then
     return M.ppsspp_state(first_existing(M.settings_paths("ppsspp", exe_dir)))
   elseif emulator == "flycast" then
@@ -197,7 +256,7 @@ function M.hint(emulator, state)
   if type(state) == "string" and state:sub(1, 4) == "off(" then
     local missing = state:sub(5, -2)
     if emulator == "dolphin" or emulator == "primehack" then
-      return "Live log off (" .. missing .. "). In Dolphin: View > Show Log Configuration > enable Write to File, Verbosity = Info, and RetroAchievements."
+      return "Live log off (" .. missing .. "). In Dolphin: View > Show Log Configuration > enable Write to File, set Verbosity to Info, and tick Achievements (RetroAchievements) under Log Types."
     elseif emulator == "ppsspp" then
       return "Live log off (" .. missing .. "). In PPSSPP: Settings > Tools > Developer tools > enable Log to file and set Achievements log level to Info."
     elseif emulator == "retroarch" then
