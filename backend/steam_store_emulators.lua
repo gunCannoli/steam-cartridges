@@ -55,6 +55,21 @@ function M.program(cmd)
   return M.basename(first)
 end
 
+--- The known emulator a command starts, as one of the names above ("retroarch", "dolphin", "ppsspp", ...), else "other"
+--- ("none" for an empty command). A tool name only: log lines carry it, never the path.
+function M.emulator_name(exe)
+  local b = M.program(exe)
+  if b == "" then return "none" end
+  if EMULATORS[b] then
+    if b:find("^ppssppwindows") then return "ppsspp" end
+    if b == "mame64" then return "mame" end
+    return b
+  end
+  local head = b:match("^(%w+)[%-_ ]")
+  if head ~= nil and EMULATORS[head] == true then return head end
+  return "other"
+end
+
 --- `launch_options` is optional: with it, a ROM named there counts too.
 function M.is_emulator(exe, launch_options)
   local b = M.program(exe)

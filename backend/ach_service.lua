@@ -248,6 +248,8 @@ function M.supports_report(appid)
   if entry then
     local exe = tostring(entry.exe or ""):gsub('"', "")
     out.program = (exe:match("%.([%w]+)$") or "none"):lower()
+    local ok, name = pcall(function() return require("steam_store_emulators").emulator_name(entry.exe) end)
+    out.emulator = ok and name or nil
     out.options = tostring(entry.launch_options or ""):match("%S") ~= nil
   end
   local ctx = { appid = appid }
@@ -263,8 +265,8 @@ end
 function M.supports_text(r)
   local cells = {}
   for _, name in ipairs(r.order or {}) do cells[#cells + 1] = name .. "=" .. (r[name] and "yes" or "no") end
-  return string.format("shortcut=%s program=%s options=%s; %s", r.shortcut and "found" or "missing",
-    tostring(r.program or "none"), r.options and "yes" or "no", table.concat(cells, " "))
+  return string.format("shortcut=%s program=%s%s options=%s; %s", r.shortcut and "found" or "missing",
+    tostring(r.program or "none"), r.emulator and (" emulator=" .. r.emulator) or "", r.options and "yes" or "no", table.concat(cells, " "))
 end
 
 -- A game's unsupported / error outcome is logged once per session (K2 kept these silent; a report then said nothing).

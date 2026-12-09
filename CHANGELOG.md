@@ -7,6 +7,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.2-beta] - 2026-12-08
+
+### Fixed
+
+- **RetroAchievements unlocks did not show until you asked for them again by hand** (portable Dolphin, PPSSPP, Flycast or
+  RetroArch, games added by Steam ROM Manager). Unlocks were only read from the emulator's log file, and most emulators
+  don't write one by default. Now your RetroAchievements profile is checked while you play (every 2 minutes with a Web
+  API key, every 5 without) and once more when the game closes. New unlocks reach the game's page and show a
+  notification, with no setting to change. A game whose emulator log already reports unlocks is not checked while it
+  runs (the log is faster), only when it closes.
+- **Unlocks the moment they happen in Dolphin and PPSSPP**, when their log file is on (see Achievements.md for the two
+  settings each needs). Their unlock lines weren't recognised before, and PPSSPP's log was looked for under the wrong name.
+  RetroArch's log is now also found in the folder set in *Log Directory* when the file has no timestamp.
+- **Achievements.md: how unlocks reach Steam while you play.** A new section lists, per emulator, what to turn on for unlocks
+  in real time (RetroArch needs *Logging Verbosity* as well as *Log to File*) and how the profile check works when there is no
+  log. The sources table now says, for each source, which games it covers, where the list and your unlocks come from, and
+  whether unlocks show while you play.
+- **Logs that explain missing unlocks.** When a game starts, the log says which emulator runs it, which log files were
+  found, whether the emulator is set to log its unlocks (RetroArch, Dolphin, PPSSPP: and which setting is missing), and how
+  often the profile is checked. When it closes, the log says how
+  many unlocks came from the logs and how many from RetroAchievements. The start-up RetroArch line says whether
+  achievements and *Log to File* are on, and a game with no achievement source now names its emulator.
+
 ## [0.8.1-beta] - 2026-12-06
 
 ### Fixed

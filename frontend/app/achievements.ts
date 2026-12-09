@@ -311,7 +311,10 @@ export function createAchievements(deps: AchievementsDeps): AchievementsService 
     return {
         install() {
             deps.bus.on("shortcut.launched", ({ appid, name }) => {
-                if (!deps.observerEnabled()) return;
+                if (!deps.observerEnabled()) {
+                    deps.report?.(`game ${appid}: launched, not watched (the achievements-observer kill switch is on)`);
+                    return;
+                }
                 if (isSynced(appid)) return; // the extension pushes its unlocks (ADR-0067); its overlay notified
                 running.add(appid);
                 void resolveNative(appid).then((n) => {
@@ -324,6 +327,12 @@ export function createAchievements(deps: AchievementsDeps): AchievementsService 
                 const stop = sessions.get(appid);
                 stop?.();
                 if (isSynced(appid)) return; // the extension pushes after the game (ADR-0067)
+                if (!stop && deps.observerEnabled()) {
+                    // A quit with no session (its launch was not seen, or quit while the mapping loaded): one final check
+                    // still asks the logs and the RetroAchievements profile (ADR-0133), so the unlocks reach the page.
+                    deps.report?.(`game ${appid}: quit with no running observer; one final check`);
+                    void checkOnce(appid, { final: true });
+                }
                 // New captures and unlocks: reload what the record holds for this shortcut.
                 void ensure(appid, deps.routeOf(appid), { lane: "normal" });
             });

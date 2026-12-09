@@ -23,16 +23,18 @@ Steam Cartridges reads the non-Steam game's shortcut (its **Target** and **Launc
 asks the sources below in this order. The first source that applies to the game answers; a game no source applies to
 simply has no achievements section, and nothing is requested for it.
 
-| Order | Source | Applies when | You need |
-| --- | --- | --- | --- |
-| 1 | Steam | the game is matched to a Steam game | a PC game (not an emulator) |
-| 2 | Native PC ports | the shortcut runs a supported port | the port, installed as it ships |
-| 3 | RPCS3 | the shortcut points at a PS3 game with its trophy data | RPCS3 |
-| 4 | shadPS4 | the shortcut points at a PS4 game with its trophy data | shadPS4 |
-| 5 | Vita3K | the shortcut starts a Vita game (its `PCSx#####` id) in Vita3K, booted once | Vita3K |
-| 6 | Xenia | the shortcut starts a game that has a profile file in Xenia | Xenia |
-| 7 | RetroAchievements | the shortcut's command names a ROM file that exists | a RetroAchievements account |
-| 8 | Achievement packs | a pack in your packs folder matches the shortcut's program | a pack file ([Achievement-Packs.md](Achievement-Packs.md)) |
+| Order | Source | Games | The list comes from | Your unlocks come from | Unlocks while you play |
+| --- | --- | --- | --- | --- | --- |
+| 1 | [Steam](#steam) | a PC game Steam also sells | Steam's public store pages | nowhere: the list shows all locked | no |
+| 2 | [Native PC ports](#native-pc-ports) | Bloodborne PC, Dusklight | built into the plugin | the port's trophy log | yes |
+| 3 | [RPCS3](#rpcs3-playstation-3) | PlayStation 3 | the game's `TROPHY.TRP` | RPCS3's `TROPUSR.DAT` | yes |
+| 4 | [shadPS4](#shadps4-playstation-4) | PlayStation 4 | shadPS4's trophy XML | shadPS4's trophy saves | yes |
+| 5 | [Vita3K](#vita3k-playstation-vita) | PlayStation Vita | Vita3K's copy of the game's trophy data | Vita3K's progress file | when the page opens |
+| 6 | [Xenia](#xenia-xbox-360) | Xbox 360 | the game's Xenia profile (`.gpd`) | the same file | when the page opens |
+| 7 | [RetroAchievements](#retroachievements) | ROMs in an emulator | retroachievements.org, found by the ROM's hash | your RetroAchievements profile, and the emulator's log | yes ([how](#unlocks-while-you-play)) |
+| 8 | [Achievement packs](#achievement-packs) | any other game that writes its own achievement file | your pack file | the file the pack names | yes |
+
+What each source needs from the shortcut and your setup is in its own section below.
 
 **Every game needs a Yes in Library Setup's Games step first** (Settings › Library Setup). A game added after you ran
 it gets no achievements, from any source, until you run Library Setup again and confirm it.
@@ -85,14 +87,51 @@ shows that game's achievements with your unlocks.
   (a hack, a bad dump, another revision), the title is **not** tried: that ROM would never unlock achievements in the
   emulator either. Use a ROM version RetroAchievements supports, or link the game by hand.
 
-### Unlocks
+### Unlocks when the page opens
 
-- Your unlocks come from your RetroAchievements profile when the page opens. Hardcore and softcore unlocks both count.
-- **While you play**, unlocks appear as they happen when the emulator writes a log Steam Cartridges can read:
-  - **RetroArch:** turn on *Settings → Logging → Log to File*. Logs in RetroArch's `logs` folder (also timestamped
-    ones) are read.
-  - **DuckStation, PCSX2, Dolphin, PPSSPP:** their log files in their usual folders, or next to the emulator.
-- Without a log, new unlocks show the next time you open the game's page.
+Your unlocks come from your RetroAchievements profile, so an unlock earned on another device or another emulator shows
+too. Hardcore and softcore unlocks both count. The profile is asked again at most every 30 minutes while you browse.
+
+### Unlocks while you play
+
+Every emulator with RetroAchievements built in sends each unlock to retroachievements.org the moment you earn it. Steam
+Cartridges picks it up in one of two ways, and shows Steam's own unlock notification either way.
+
+**1. In real time, from the emulator's log.** When the emulator writes its unlocks to a log file, Steam Cartridges reads
+the new lines every 2 seconds, so an unlock shows within seconds. Most emulators don't write that log until you turn it on:
+
+| Emulator | Real time? | Turn on | The log Steam Cartridges reads |
+| --- | --- | --- | --- |
+| RetroArch | yes | *Settings → Logging*: **Logging Verbosity** and **Log to File** (keep *Frontend Logging Level* at *1 (Info)*, the default) | `logs/retroarch.log` or the timestamped `retroarch__….log` in RetroArch's folder, or in the folder set in *Log Directory* |
+| Dolphin | yes | *View → Show Log Configuration*: **Write to File**, *Verbosity* **Info**, and the **RetroAchievements** (Achievements) log type | `User/Logs/dolphin.log` (next to a portable Dolphin, else in `Documents/Dolphin Emulator` or `%APPDATA%\Dolphin Emulator`) |
+| PPSSPP | yes | *Settings → Tools → Developer tools*: **Log to file**, and in *Logging channels* set **Achievements** to **Info** | `PSP/SYSTEM/DUMP/log.txt` in PPSSPP's `memstick` folder (portable) or `Documents/PPSSPP` |
+| DuckStation, PCSX2 | yes | their log file | `duckstation.log`, PCSX2's `logs/emulog.txt`, in their usual folders or next to the emulator |
+| Flycast | no | nothing to turn on: its released builds leave unlock lines out of their log | — |
+
+A log is read from where the last check stopped, so old lines never unlock anything twice, and a game's
+achievements are matched by their RetroAchievements id, so another game's lines in the same log are ignored.
+
+**2. A few minutes later, from your profile (the fallback).** While a game with a RetroAchievements set runs, and its
+emulator's log has reported none of its unlocks this session, Steam Cartridges asks your RetroAchievements profile for new
+unlocks:
+
+- **every 2 minutes** with a Web API Key saved (one request), **every 5 minutes** without one (two requests);
+- **once more when the game closes**, even when the log was working, so nothing earned at the end is missed;
+- not at all for a game whose log is already reporting unlocks while it runs (the log is faster);
+- after a failed request it waits twice as long (up to 15 minutes), and asks at most 60 times in one session.
+
+Nothing to set up: it uses the same account as the page. An unlock found this way keeps the time the server recorded.
+Turning RetroAchievements off as a source turns this off too.
+
+**Checking which one you get.** Each play session leaves two lines in the plugin log
+(`<your Steam folder>/millennium/config/steam-cartridges/steam-cartridges.log`):
+
+```text
+[observer] game 1234567890: watching: source=retroachievements emulator=dolphin logs=0 (none) emulator-log=off(WriteToFile,Verbosity<Info,RetroAchievements-log-type) ... web-check=every 120s (key=yes) and at quit
+[observer] game 1234567890: session ended after 34 min: checks=1012, unlocks new from logs=0 (log lines for this game=0), from RetroAchievements=3; web asks=17 failed=0
+```
+
+`emulator-log=off(...)` names the settings still to turn on for real-time unlocks; `on` means the log is set up.
 
 ## Steam
 
@@ -258,5 +297,7 @@ can:
 - **RetroAchievements shows nothing:** check that you are signed in (an emulator's login, or the Web API Key in
   Achievements → Add source), and that RetroAchievements supports your ROM's version (its game page lists the supported
   hashes).
-- **Unlocks only appear after reopening the page:** turn on the emulator's log file (RetroArch: *Log to File*).
+- **RetroAchievements unlocks appear a few minutes late, or only when the game closes:** that is the profile check (see
+  [Unlocks while you play](#unlocks-while-you-play)). For unlocks the moment they happen, turn on the emulator's log (the
+  table there says which settings); the log line `emulator-log=off(...)` names what is missing.
 - Report anything else in an [issue](../../issues), with the Steam log lines around it.

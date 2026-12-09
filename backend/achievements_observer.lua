@@ -16,6 +16,8 @@ local M = {}
 
 local files  = require("achievement_files")
 
+local watch_begin, watch_end -- the session sensor, below
+
 --- How far each log has been read (byte offset by path), kept on disk so a Steam restart does
 --- not read a whole log again and bring back unlocks a reset cleared (ADR-0054). Loaded on first
 --- use; written only when it changed. M._offsets_path overrides the file (tests).
@@ -110,11 +112,20 @@ function M.scan_log_for_unlocks(filepath)
   for line in new_bytes:gmatch("[^\r\n]+") do
     -- Achievement trigger patterns of console emulators: RetroArch / DuckStation / PCSX2 / Dolphin / PPSSPP / RPCS3 / shadPS4
     -- rcheevos' client (RetroArch 1.17+): "Awarding achievement 4615: <title>", then "Achievement 4615 awarded, new score: 7"
-    local ach = line:match("%[RCHEEVOS%]%s*Awarding achievement%s*(%d+)")
-             or line:match("%[RCHEEVOS%]%s*Achievement%s*(%d+)%s*awarded")
-             or line:match("%[RCHEEVOS%]%s*Awarded achievement%s*(%d+)")
-             or line:match("%[CHEEVOS%]%s*Awarded achievement%s*(%d+)")
+    -- The tag may carry a colon ("[RCHEEVOS]: "): builds differ.
+    local ach = line:match("%[RCHEEVOS%]:?%s*Awarding achievement%s*(%d+)")
+             or line:match("%[RCHEEVOS%]:?%s*Achievement%s*(%d+)%s*awarded")
+             or line:match("%[RCHEEVOS%]:?%s*Awarded achievement%s*(%d+)")
+             or line:match("%[CHEEVOS%]:?%s*Awarded achievement%s*(%d+)")
              or line:match("[aA]warded achievement%s*(%d+)")
+             -- rcheevos' rc_client through any emulator's logger (Dolphin "I[RetroAchievements]: Awarding achievement N: title",
+             -- PPSSPP "RetroAchievements: Awarding achievement N: title"), untagged (ADR-0133, read from their source).
+             or line:match("Awarding achievement%s+(%d+)")
+             or line:match("Achievement%s+(%d+)%s+awarded")
+             -- PPSSPP's own event line: "Achievement unlocked: 'title' (N)".
+             or line:match("Achievement unlocked: .*%((%d+)%)%s*$")
+             -- Flycast debug builds only (release builds compile Info lines out): "RA: Achievement title (N) for game X unlocked".
+             or line:match("RA: Achievement .*%((%d+)%) for game .* unlocked")
              or line:match("%[Achievements%]%s*Unlocked%s*(%d+)")
              or line:match("%[Achievements%]%s*Awarded%s*(%d+)")
              or line:match("[aA]chievement%s*(%d+)%s*unlocked")
@@ -249,9 +260,13 @@ function M.log_paths(game_title, sc_match, exe_dir)
   local localappdata = require("platform").getenv("LOCALAPPDATA") or ""
   local userprofile = require("platform").getenv("USERPROFILE") or ""
   local out, seen = {}, {}
+  -- One spelling per file (slashes; case on Windows only): the first one found keeps its saved read offset (ADR-0054).
+  local fold_case = require("platform").is_windows()
   local function add(p)
-    if p and not seen[p] and file_exists(p) then
-      seen[p] = true
+    local key = p and p:gsub("\\", "/"):gsub("/+", "/")
+    if key and fold_case then key = key:lower() end
+    if p and not seen[key] and file_exists(p) then
+      seen[key] = true
       out[#out + 1] = p
     end
   end
@@ -295,13 +310,18 @@ function M.log_paths(game_title, sc_match, exe_dir)
       add(p)
     end
   end
+  -- PPSSPP's log (Developer tools > Log to file): PSP/SYSTEM/DUMP/log.txt in its memstick folder, portable or not.
+  for _, p in ipairs(require("emu_log_setup").ppsspp_log_paths(exe_dir)) do add(p) end
   -- One spelling per folder (slashes, case), so the same log is not read twice under two names.
   local seen_dir = {}
   for _, d in ipairs(retroarch_log_dirs(exe_dir, sc_match)) do
     local key = d:gsub("\\", "/"):gsub("/+$", ""):lower()
     if not seen_dir[key] then
       seen_dir[key] = true
-      add(M.newest_retroarch_log((d:gsub("\\", "/"):gsub("/+$", ""))))
+      local dir = (d:gsub("\\", "/"):gsub("/+$", ""))
+      add(M.newest_retroarch_log(dir))
+      -- log_dir from retroarch.cfg with log_to_file_timestamp off: a plain retroarch.log there (portable installs).
+      if #dir > 0 then add(dir .. "/retroarch.log") end
     end
   end
 
@@ -322,6 +342,66 @@ function M.mark_logs_read(s_appid, game_title)
     end
   end
   save_offsets()
+end
+
+-- ---------- the session sensor (0.8.2): one line when a game's watch starts, one when it ends ----------
+
+--- Which emulator a log file belongs to, by its name only (a tool name: safe to log).
+function M.log_kind(path)
+  local name = tostring(path or ""):match("([^/\\]+)$") or ""
+  name = name:lower()
+  if name:find("^retroarch") then return "retroarch" end
+  if name == "emulog.txt" then return "pcsx2" end
+  if tostring(path or ""):lower():gsub("\\", "/"):find("psp/system/dump/log%.txt$") then return "ppsspp" end
+  return (name:gsub("%.[%w]+$", ""))
+end
+
+--- A shortcut's emulator as a known tool name, "other" or "none".
+local function emulator_of(sc_match)
+  if not sc_match then return "none" end
+  local ok, name = pcall(function() return require("steam_store_emulators").emulator_name(sc_match.exe) end)
+  return ok and name or "other"
+end
+
+local watching = {}
+function M._reset_watching() watching = {} end
+
+watch_begin = function(s_appid, st, sc_match, exe_dir, log_list, port)
+  local w = watching[s_appid]
+  if w then return w end
+  w = { started = os.time(), checks = 0, log_hits = 0, log_new = 0, web_new = 0 }
+  watching[s_appid] = w
+  local kinds, seen = {}, {}
+  for _, p in ipairs(log_list or {}) do
+    local k = M.log_kind(p)
+    if not seen[k] then seen[k] = true; kinds[#kinds + 1] = k end
+  end
+  local emulator = emulator_of(sc_match)
+  local ra = require("ra_live").session(s_appid, st)
+  local web = not ra and "no (not a RetroAchievements set)"
+    or not ra.enabled and "no (RetroAchievements is off)"
+    or string.format("every %ds (key=%s) and at quit", ra.interval, ra.key and "yes" or "no")
+  pcall(function()
+    require("plog").event("observer", string.format(
+      "game %d: watching: source=%s emulator=%s logs=%d (%s) emulator-log=%s trophy-files=%d port=%s web-check=%s",
+      s_appid, tostring(st.source or (ra and "retroachievements") or "other"), emulator, #(log_list or {}),
+      #kinds > 0 and table.concat(kinds, ",") or "none", require("emu_log_setup").state(emulator, exe_dir or ""),
+      #M.trophy_files(st.schema, sc_match, exe_dir or ""), port and "yes" or "no", web))
+  end)
+  return w
+end
+
+watch_end = function(s_appid)
+  local w = watching[s_appid]
+  watching[s_appid] = nil
+  local ra = require("ra_live").finish(s_appid)
+  if not w then return end
+  pcall(function()
+    require("plog").event("observer", string.format(
+      "game %d: session ended after %d min: checks=%d, unlocks new from logs=%d (log lines for this game=%d), from RetroAchievements=%d; web asks=%d failed=%d",
+      s_appid, math.floor((os.time() - w.started) / 60), w.checks, w.log_new, w.log_hits, w.web_new,
+      ra and ra.asked or 0, ra and ra.failed or 0))
+  end)
 end
 
 function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
@@ -388,19 +468,36 @@ function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
   end
 
   -- 3. Console-emulator logs, read from where the last check stopped
-  for _, logpath in ipairs(M.log_paths(game_title, sc_match, exe_dir)) do
+  local log_list = M.log_paths(game_title, sc_match, exe_dir)
+  local w = watch_begin(s_appid, st, sc_match, exe_dir, log_list, port)
+  local from = {}
+  for _, logpath in ipairs(log_list) do
     local detected = M.scan_log_for_unlocks(logpath)
     for id, info in pairs(detected) do
       candidate_unlocks[id] = info
+      from[id] = "log"
     end
   end
   save_offsets()
 
+  -- 3b. The RetroAchievements profile (ADR-0133): the emulators that write no log, or one the observer cannot read.
+  local web = require("ra_live").ask(s_appid, st, { final = is_final, log_hits = w.log_hits })
+  for id, info in pairs(web) do
+    if not candidate_unlocks[id] then
+      candidate_unlocks[id] = info
+      from[id] = "web"
+    end
+  end
+
   -- 4. Match Candidates Against Schema & Record Unlocks
-  local new_unlocks = {}
+  local new_unlocks, new_from = {}, {}
   for raw_id, info in pairs(candidate_unlocks) do
     local canonical = M.resolve_canonical_item(raw_id, schema_achievements)
+    -- A log line that names this game's achievement proves the log is live, recorded before or not.
+    if canonical and from[raw_id] == "log" then w.log_hits = w.log_hits + 1 end
     if canonical and not existing_unlocks[canonical.id] then
+      if from[raw_id] == "web" then w.web_new = w.web_new + 1 elseif from[raw_id] == "log" then w.log_new = w.log_new + 1 end
+      new_from[canonical.id] = from[raw_id] or "file"
       local unlock_time = info.unlocked_time or os.time()
       store.unlock(s_appid, canonical.id, unlock_time)
       existing_unlocks[canonical.id] = { unlocked_time = unlock_time }
@@ -417,8 +514,19 @@ function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
   end
 
   if #new_unlocks > 0 then
-    logger:info(string.format("Observer detected %d new unlock(s) for shortcut %d", #new_unlocks, s_appid))
+    local by = { log = 0, web = 0, file = 0 }
+    for _, u in ipairs(new_unlocks) do
+      local k = new_from[u.id] or "file"
+      by[k] = (by[k] or 0) + 1
+    end
+    pcall(function()
+      require("plog").event("observer", string.format("game %d: %d new unlock(s): from logs=%d, RetroAchievements profile=%d, trophy or port files=%d%s",
+        s_appid, #new_unlocks, by.log, by.web, by.file, is_final and " (at quit)" or ""))
+    end)
   end
+
+  w.checks = w.checks + 1
+  if is_final then watch_end(s_appid) end
 
   local res = { new_unlocks = as_array(new_unlocks) }
   if poll_ms then res.poll_ms = poll_ms end

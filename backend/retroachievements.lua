@@ -510,6 +510,16 @@ function M.get_retroarch_config(override_dir)
         conf.token = v
       elseif k == "cheevos_enable" then
         conf.enabled = (v == "true")
+      elseif k == "log_to_file" then
+        -- Sensor (0.8.2): RetroArch writes no log file unless this is on, and the observer reads unlocks from that file.
+        conf.log_to_file = (v == "true")
+      elseif k == "log_verbosity" then
+        -- RetroArch drops Info lines (its unlock lines among them) unless verbosity is on and the level is Info or lower.
+        conf.log_verbosity = (v == "true")
+      elseif k == "frontend_log_level" then
+        conf.frontend_log_level = tonumber(v)
+      elseif k == "log_to_file_timestamp" then
+        conf.log_to_file_timestamp = (v == "true")
       elseif k == "log_dir" then
         -- Expand ":\" to base_dir
         local p = v:gsub("^:[/\\]", base_dir .. "/")
@@ -533,10 +543,11 @@ function M.get_retroarch_config(override_dir)
       conf.cred_source = "keychain"
     end
   end
-  note_once(string.format("retroarch login: source=%s; retroarch.cfg found; keychain files %s%s; os=%s",
+  note_once(string.format("retroarch login: source=%s; retroarch.cfg found; keychain files %s%s; os=%s; achievements=%s; log_to_file=%s",
     conf.cred_source, conf.keychain_present == nil and "not needed" or (conf.keychain_present and "present" or "absent"),
     (conf.cred_source ~= "cfg" and conf.keychain_present and not require("platform").is_windows()) and " but cannot be opened on this OS (Windows-only decryption)" or "",
-    require("platform").os_name()))
+    require("platform").os_name(), conf.enabled and "on" or "off",
+    conf.log_to_file == nil and "unset (off)" or (conf.log_to_file and "on" or "off (the observer reads unlocks from RetroAchievements instead)")))
 
   if conf.username and conf.token then
     _cached_ra_confs[conf.base_dir] = conf
