@@ -210,16 +210,23 @@ export function AchievementsSection() {
                 <PanelSection>
                     <Blocks>
                         <>
-                            {retroStatus?.emulators?.map((emu) => (
-                                <ItemRow key={emu.name}>
-                                    <Field
-                                        label={emu.name}
-                                        description={emu.authenticated ? `Signed in as ${emu.username}` : emu.detected ? (emu.note ? `Found, not signed in. ${emu.note}` : "Found, not signed in") : "Not found"}
-                                    >
-                                        <span style={{ color: emu.detected ? "#a4d007" : "#8b929a" }}>{emu.detected ? "✓" : "✗"}</span>
-                                    </Field>
-                                </ItemRow>
-                            ))}
+                            {retroStatus?.emulators?.map((emu) => {
+                                const authText = emu.authenticated
+                                    ? `Signed in as ${emu.username}`
+                                    : emu.detected
+                                      ? emu.note
+                                          ? `Found, not signed in. ${emu.note}`
+                                          : "Found, not signed in"
+                                      : "Not found";
+                                const desc = emu.detected && emu.log_hint ? `${authText}. ${emu.log_hint}` : authText;
+                                return (
+                                    <ItemRow key={emu.name}>
+                                        <Field label={emu.name} description={desc}>
+                                            <span style={{ color: emu.detected ? "#a4d007" : "#8b929a" }}>{emu.detected ? "✓" : "✗"}</span>
+                                        </Field>
+                                    </ItemRow>
+                                );
+                            })}
                             <ToggleRow
                                 label="Trophy rarity from Exophase"
                                 description="Real rarity percentages from Exophase's public pages for RPCS3, shadPS4, Vita3K and Xenia (no account; sends the game's name). Falls back to estimated rarity if Exophase is down"

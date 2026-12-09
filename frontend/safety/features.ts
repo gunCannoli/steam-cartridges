@@ -28,6 +28,7 @@ export const FEATURE_IDS = [
     "captured-activity",
     "playtime",
     "install-state",
+    "overlay-achievements",
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 

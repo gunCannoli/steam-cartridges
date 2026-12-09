@@ -16,13 +16,13 @@
 
 local M = {}
 
-M.INTERVAL_KEY = 120
-M.INTERVAL_NOKEY = 300
+M.INTERVAL_KEY = 60
+M.INTERVAL_NOKEY = 180
 M.MAX_WAIT = 900
-M.MAX_ASKS = 60
-M.FINAL_GAP = 20
+M.MAX_ASKS = 120
+M.FINAL_GAP = 15
 
---- Tests replace these: now() in seconds; fetch(s_appid, game_id, hardcore) -> schema, unlocks; has_key(s_appid) -> bool.
+--- Tests replace these: now() in seconds; fetch(s_appid, game_id, hardcore, ctx) -> schema, unlocks; has_key(s_appid) -> bool.
 M.now = os.time
 M.deps = {}
 
@@ -33,9 +33,33 @@ local function creds_for(s_appid)
   return require("retroachievements").get_credentials(entry and entry.exe or "") or {}
 end
 
-local function default_fetch(s_appid, game_id, hardcore)
+local function all_game_ids(st, primary_gid)
+  local ids = { [primary_gid] = true }
+  local subs = type(st) == "table" and type(st.schema) == "table" and st.schema.ra_subset_ids or nil
+  if type(subs) == "table" then
+    for _, s in ipairs(subs) do
+      local sid = type(s) == "table" and tonumber(s.id) or tonumber(s)
+      if sid and sid > 0 then ids[sid] = true end
+    end
+  end
+  return ids
+end
+
+local function default_fetch(s_appid, game_id, hardcore, ctx)
+  local ra = require("retroachievements")
   local c = creds_for(s_appid)
-  return require("retroachievements").fetch_game_data(game_id, c.username, c.token, hardcore, c.api_key)
+  if ctx and ctx.key and ra.fetch_recent_unlocks then
+    local mins = ctx.minutes or 10
+    local unlocks, err = ra.fetch_recent_unlocks(all_game_ids(ctx.st, game_id), c.username, c.api_key, hardcore, mins)
+    if type(unlocks) == "table" then return { ra_game_id = game_id }, unlocks end
+    return nil, err
+  end
+  if ra.fetch_unlocks_keyless and type(c.username) == "string" and #c.username > 0 and type(c.token) == "string" and #c.token > 0 then
+    local unlocks, err = ra.fetch_unlocks_keyless(game_id, c.username, c.token, hardcore)
+    if type(unlocks) == "table" then return { ra_game_id = game_id }, unlocks end
+    return nil, err
+  end
+  return ra.fetch_game_data(game_id, c.username, c.token, hardcore, c.api_key)
 end
 
 --- The same key fetch_game_data would use: the emulator's, else the one saved in Settings.
@@ -76,6 +100,7 @@ end
 
 --- Unlocks the profile holds and the store does not: { [id] = { unlocked_time } } (empty when not asked now).
 --- opts.final: the game quit. opts.log_hits: unlocks the emulator's log gave this session.
+--- opts.log_live: the emulator's local log is confirmed active this session (skip periodic web asks; still ask at quit).
 function M.ask(s_appid, st, opts)
   opts = opts or {}
   local s = M.session(s_appid, st)
@@ -84,12 +109,14 @@ function M.ask(s_appid, st, opts)
   if opts.final then
     if s.last and now - s.last < M.FINAL_GAP then return {} end
   else
-    if (tonumber(opts.log_hits) or 0) > 0 then return {} end
+    if opts.log_live == true or (tonumber(opts.log_hits) or 0) > 0 then return {} end
     if now < s.next_at or s.asked >= M.MAX_ASKS then return {} end
   end
   s.asked = s.asked + 1
   s.last = now
-  local ok, schema, unlocks = pcall(M.deps.fetch or default_fetch, s_appid, M.game_id(st), st.schema.hardcore ~= false)
+  local mins = opts.final and math.min(180, math.max(15, math.ceil(math.max(0, now - s.started) / 60) + 5)) or 10
+  local ctx = { key = s.key, final = opts.final == true, minutes = mins, st = st }
+  local ok, schema, unlocks = pcall(M.deps.fetch or default_fetch, s_appid, M.game_id(st), st.schema.hardcore ~= false, ctx)
   if not ok or type(schema) ~= "table" or type(unlocks) ~= "table" then
     s.failed = s.failed + 1
     s.wait = math.min(M.MAX_WAIT, (s.wait or s.interval) * 2)
@@ -98,6 +125,10 @@ function M.ask(s_appid, st, opts)
   end
   s.wait = nil
   s.next_at = now + s.interval
+  if opts.final then
+    -- Mark achievements fresh so shortcut.quit's EnsureFresh does not immediately issue a second RA request.
+    pcall(function() require("fresh_policy").touch(s_appid, "achievements", now * 1000) end)
+  end
   local have = type(st.unlocks) == "table" and st.unlocks or {}
   local out = {}
   for id, info in pairs(unlocks) do

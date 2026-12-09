@@ -5,7 +5,7 @@ import { isShortcutAppId, toUnsigned } from "../../kernel/appid";
 import type { AchievementSchemaRecord, AchievementUnlockRecord } from "../../kernel/record";
 import type { SurfaceDeps } from "../../kernel/surface";
 import type { SteamAppAchievements } from "../../steam/achievement-types";
-import { buildAchievementProgress, buildAchievementQueries, buildSteamAchievements, getAchievementsAction, passFullIconUrls, SCHEMA_QUERY_KEYS } from "./core";
+import { buildAchievementProgress, buildAchievementQueries, buildSteamAchievements, getAchievementsAction, passFullIconUrls, SCHEMA_QUERY_KEYS, withLocalAchievements } from "./core";
 import { onPinGivenUp, pinQueryData } from "../../steam/query-client";
 import { resolveSingleton } from "../../steam/modules";
 import { achievementIcon, steamIconUrl } from "../../steam/achievement-icon";
@@ -282,6 +282,33 @@ export function ensureAchievementsStoreHooked(): boolean {
 
     failOpen(store, "GetAchievements", origGetAchievements);
 
+    // Steam's in-game overlay (both Big Picture menu/panel and Desktop toolbar disabled check) reads
+    // `useAppDetails(appid)` -> `appDetailsStore.GetAppDetails(appid)?.achievements?.nTotal`.
+    // `AppDetailsChanged` (non-writable @bind on the instance) resets `details.achievements.nTotal` to 0
+    // whenever Steam delivers fresh details for a shortcut. Wrapping `GetAppDetails` on the prototype
+    // surfaces our achievements without fabricating null `details` (guardrail 8) or mutating during reads.
+    const proto = Object.getPrototypeOf(store);
+    const origGetAppDetails = proto?.GetAppDetails;
+    if (typeof origGetAppDetails === "function") {
+        proto.GetAppDetails = function (this: any, appId: number) {
+            let details = origGetAppDetails.call(this, appId);
+            const rawId = appId >>> 0;
+            if (!isShortcutAppId(rawId)) return details;
+            if (!details) {
+                const altId = rawId !== appId ? rawId : (appId | 0);
+                details = this.m_mapAppData?.get?.(altId)?.details ?? null;
+            }
+            if (!details) return details;
+            const local = achievementsMap.get(rawId) || achievementsMap.get(appId);
+            // Touch MobX observable `details.achievements` inside the observer read so a later
+            // write in `setShortcutAchievements` re-triggers `useAppDetails(appid)` reactively.
+            void details.achievements;
+            return withLocalAchievements(details, local);
+        };
+        failOpen(proto, "GetAppDetails", origGetAppDetails);
+        logger.info("Successfully hooked appDetailsStore.GetAppDetails for overlay/app-details achievements.");
+    }
+
     storeHooked = true;
     logger.info("Successfully hooked appDetailsStore.GetAchievements for non-Steam games.");
     return true;
@@ -454,14 +481,6 @@ export function setShortcutAchievements(
         pinAchievementQueries(rawId, signedId, achievements);
     } catch (e) {
         logger.warn("Could not seed Steam's achievement queries:", e);
-    }
-
-    // Trigger re-render of desktop right-column section and other observers
-    try {
-        (window as any).appDetailsStore?.AppDetailsChanged?.(rawId);
-        (window as any).appDetailsStore?.AppDetailsChanged?.(signedId);
-    } catch (e) {
-        logger.warn("Failed to notify appDetailsStore of achievement change:", e);
     }
 
 }

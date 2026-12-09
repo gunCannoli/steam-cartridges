@@ -11,6 +11,7 @@ local GAME = {
   key = "CUSA03173",
   title = "Bloodborne",
   title_id = "CUSA03173",
+  dlc_title = "The Old Hunters",
   auto_platinum = true,
   trophies = {},
 }

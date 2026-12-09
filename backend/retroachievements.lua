@@ -32,7 +32,7 @@ local function present(...)
   return out
 end
 
-local EMULATORS = { "retroarch", "duckstation", "pcsx2", "dolphin", "primehack", "ppsspp", "rpcs3", "shadps4" }
+local EMULATORS = { "retroarch", "duckstation", "pcsx2", "dolphin", "primehack", "ppsspp", "flycast", "rpcs3", "shadps4" }
 local _emu_dirs, _emu_dirs_at = nil, 0
 
 --- Emulator install folders found from the user's shortcuts (the folder of the first exe naming each emulator).
@@ -693,12 +693,26 @@ function M.get_credentials(exe_hint)
   end
 
   local function read_ppsspp()
-    local candidates = {
-      #exe_dir > 0 and (exe_dir .. "/memstick/PSP/SYSTEM/ppsspp.ini"),
-      emu.ppsspp and (emu.ppsspp .. "/memstick/PSP/SYSTEM/ppsspp.ini"),
-      #appdata > 0 and (appdata .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini"),
-    }
-    linux_more(candidates, { "PPSSPP/PSP/SYSTEM/ppsspp.ini" })
+    local candidates = {}
+    local seen = {}
+    local function add(p)
+      if type(p) == "string" and #p > 0 and not seen[p] then
+        seen[p] = true
+        candidates[#candidates + 1] = p
+      end
+    end
+    local ok_els, els = pcall(require, "emu_log_setup")
+    if ok_els and els and els.settings_paths then
+      for _, p in ipairs(els.settings_paths("ppsspp", #exe_dir > 0 and exe_dir or emu.ppsspp)) do add(p) end
+      if emu.ppsspp and emu.ppsspp ~= exe_dir then
+        for _, p in ipairs(els.settings_paths("ppsspp", emu.ppsspp)) do add(p) end
+      end
+    else
+      add(#exe_dir > 0 and (exe_dir .. "/memstick/PSP/SYSTEM/ppsspp.ini") or nil)
+      add(emu.ppsspp and (emu.ppsspp .. "/memstick/PSP/SYSTEM/ppsspp.ini") or nil)
+      add(#appdata > 0 and (appdata .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini") or nil)
+      linux_more(candidates, { "PPSSPP/PSP/SYSTEM/ppsspp.ini" })
+    end
     for _, p in ipairs(candidates) do
       if p then
         local text = utils.read_file(p)
@@ -1272,7 +1286,106 @@ function M.game_info(game_id, exe_hint)
   return info
 end
 
-function M.fetch_game_data(game_id, username, token, hardcore, api_key)
+--- Maximum number of RetroAchievements subsets merged onto one base game (guards against excessive requests).
+M.MAX_SUBSETS = 6
+
+--- Finds `[Subset - <Name>]` entries for a base game inside a console's `games_list` ({ [id] = title }). Pure.
+function M.find_subsets_in_list(list, base_title, base_gid)
+  if type(list) ~= "table" or type(base_title) ~= "string" or #base_title == 0 then return {} end
+  -- Never recurse if the base game itself is already a subset.
+  if base_title:find("%[Subset", 1, false) then return {} end
+  local want_prefix = base_title:lower() .. " [subset"
+  local out = {}
+  for id_k, title in pairs(list) do
+    local sid = tonumber(id_k)
+    if sid and sid ~= tonumber(base_gid) and type(title) == "string" then
+      local lower = title:lower()
+      if lower:sub(1, #want_prefix) == want_prefix and title:sub(-1) == "]" then
+        local raw_name = title:sub(#want_prefix + 1, -2):gsub("^%s*%-?%s*", ""):gsub("%s+$", "")
+        local name = #raw_name > 0 and raw_name or "Bonus Set"
+        local nl = name:lower()
+        local kind = nl:find("challenge", 1, true) and "challenge"
+          or (nl:find("specialty", 1, true) and "specialty" or "bonus")
+        out[#out + 1] = { game_id = sid, name = name, kind = kind }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.game_id < b.game_id end)
+  return out
+end
+
+--- Merges RetroAchievements subset schemas & unlocks onto a base game schema as native Achievement Sets (pure).
+--- Base achievements get `group_id = 0`; each non-empty subset gets `group_id = 1, 2, ...` with `dlc_appid = 0`.
+function M.merge_subsets(base_schema, base_unlocks, subset_results)
+  if type(base_schema) ~= "table" or type(subset_results) ~= "table" or #subset_results == 0 then
+    return base_schema, base_unlocks or {}
+  end
+  local achievements = {}
+  local seen = {}
+  for _, a in ipairs(base_schema.achievements or {}) do
+    local id = tostring(a.id)
+    if not seen[id] then
+      seen[id] = true
+      local copy = {}
+      for k, v in pairs(a) do copy[k] = v end
+      copy.group_id = 0
+      achievements[#achievements + 1] = copy
+    end
+  end
+  local unlocks = {}
+  for id, info in pairs(base_unlocks or {}) do unlocks[id] = info end
+
+  local groups = { { id = 0, name = "", dlc_appid = 0, order = 0, kind = "base" } }
+  local subset_ids = {}
+  local next_gid = 1
+
+  for _, sub in ipairs(subset_results) do
+    local s_ach = type(sub) == "table" and type(sub.schema) == "table" and sub.schema.achievements or nil
+    if type(s_ach) == "table" and #s_ach > 0 then
+      local added = 0
+      local gid = next_gid
+      for _, a in ipairs(s_ach) do
+        local id = tostring(a.id)
+        if not seen[id] then
+          seen[id] = true
+          local copy = {}
+          for k, v in pairs(a) do copy[k] = v end
+          copy.group_id = gid
+          achievements[#achievements + 1] = copy
+          added = added + 1
+        end
+      end
+      if added > 0 then
+        groups[#groups + 1] = {
+          id = gid,
+          name = tostring(sub.name or ("Subset " .. tostring(sub.game_id or gid))),
+          dlc_appid = 0,
+          order = gid,
+          kind = sub.kind or "bonus",
+        }
+        if tonumber(sub.game_id) then
+          subset_ids[#subset_ids + 1] = { id = tonumber(sub.game_id), name = groups[#groups].name, kind = groups[#groups].kind }
+        end
+        for id, info in pairs(sub.unlocks or {}) do
+          if not unlocks[id] then unlocks[id] = info end
+        end
+        next_gid = next_gid + 1
+      end
+    end
+  end
+
+  if #groups <= 1 then
+    return base_schema, base_unlocks or {}
+  end
+
+  base_schema.achievements = achievements
+  base_schema.total = #achievements
+  base_schema.groups = groups
+  base_schema.ra_subset_ids = subset_ids
+  return base_schema, unlocks
+end
+
+function M.fetch_game_data(game_id, username, token, hardcore, api_key, opts)
   local gid = tonumber(game_id) or 0
   if gid <= 0 then return nil, "invalid game id" end
   local u = tostring(username or "")
@@ -1390,11 +1503,47 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key)
           native_appid = 0,
           title = game_title,
           console = game_console,
+          console_id = tonumber(data.ConsoleID) or nil,
+          parent_game_id = tonumber(data.ParentGameID) or nil,
           total = #achievements,
           fetched_at = os.time(),
           hardcore = is_hardcore,
           achievements = achievements,
         }
+        if not (opts and opts.skip_subsets) and not schema.parent_game_id then
+          local cands = {}
+          if opts and type(opts.subset_ids) == "table" and #opts.subset_ids > 0 then
+            for _, s in ipairs(opts.subset_ids) do
+              local sid = type(s) == "table" and tonumber(s.id) or tonumber(s)
+              if sid and sid > 0 then
+                cands[#cands + 1] = { game_id = sid, name = type(s) == "table" and s.name or nil, kind = type(s) == "table" and s.kind or "bonus" }
+              end
+            end
+          elseif schema.console_id and schema.console_id > 0 and #game_title > 0 then
+            local gl = games_list(schema.console_id)
+            cands = M.find_subsets_in_list(gl, game_title, gid)
+          end
+          if #cands > 0 then
+            local results = {}
+            for i, cand in ipairs(cands) do
+              if i > M.MAX_SUBSETS then break end
+              local sub_schema, sub_unlocks = M.fetch_game_data(cand.game_id, u, t, is_hardcore, k, { skip_subsets = true })
+              if sub_schema and (not sub_schema.parent_game_id or sub_schema.parent_game_id == gid) then
+                results[#results + 1] = {
+                  game_id = cand.game_id,
+                  name = cand.name or sub_schema.title,
+                  kind = cand.kind,
+                  schema = sub_schema,
+                  unlocks = sub_unlocks,
+                }
+              end
+            end
+            if #results > 0 then
+              schema, unlocks = M.merge_subsets(schema, unlocks, results)
+              note(string.format("game %d: merged %d subset(s) (%d total achievements)", gid, #results, schema.total))
+            end
+          end
+        end
         return schema, unlocks
       end
     end
@@ -1497,13 +1646,146 @@ function M.fetch_game_data(game_id, username, token, hardcore, api_key)
     ra_game_id = gid,
     native_appid = 0,
     title = patch.Title or "",
+    console_id = tonumber(patch.ConsoleID) or nil,
     total = #achievements,
     fetched_at = os.time(),
     hardcore = is_hardcore,
     achievements = achievements,
   }
+  if not (opts and opts.skip_subsets) then
+    local cands = {}
+    if opts and type(opts.subset_ids) == "table" and #opts.subset_ids > 0 then
+      for _, s in ipairs(opts.subset_ids) do
+        local sid = type(s) == "table" and tonumber(s.id) or tonumber(s)
+        if sid and sid > 0 then
+          cands[#cands + 1] = { game_id = sid, name = type(s) == "table" and s.name or nil, kind = type(s) == "table" and s.kind or "bonus" }
+        end
+      end
+    elseif schema.console_id and schema.console_id > 0 and #schema.title > 0 then
+      local gl = games_list(schema.console_id)
+      cands = M.find_subsets_in_list(gl, schema.title, gid)
+    end
+    if #cands > 0 then
+      local results = {}
+      for i, cand in ipairs(cands) do
+        if i > M.MAX_SUBSETS then break end
+        local sub_schema, sub_unlocks = M.fetch_game_data(cand.game_id, u, t, is_hardcore, k, { skip_subsets = true })
+        if sub_schema then
+          results[#results + 1] = {
+            game_id = cand.game_id,
+            name = cand.name or sub_schema.title,
+            kind = cand.kind,
+            schema = sub_schema,
+            unlocks = sub_unlocks,
+          }
+        end
+      end
+      if #results > 0 then
+        schema, unlocks = M.merge_subsets(schema, unlocks, results)
+        note(string.format("game %d: merged %d subset(s) (%d total achievements)", gid, #results, schema.total))
+      end
+    end
+  end
 
   return schema, unlocks
+end
+
+--- Lightweight live-session unlock check using the Web API (API_GetUserRecentAchievements.php).
+--- Returns only unlocks earned in the last `minutes` (default 10) for any GameID in `game_ids` (number or set table).
+--- When nothing unlocked recently, the server responds with `[]` (2 bytes) instead of a 30-50 KB full game schema.
+function M.fetch_recent_unlocks(game_ids, username, api_key, hardcore, minutes)
+  local u = tostring(username or "")
+  local k = tostring(api_key or "")
+  if #k == 0 or #u == 0 then
+    local web_cfg = require("web_config")
+    local env_creds = web_cfg.get_retroachievements_credentials and web_cfg.get_retroachievements_credentials()
+    if #k == 0 and env_creds then k = tostring(env_creds.api_key or env_creds.token or "") end
+    if #u == 0 and env_creds then u = tostring(env_creds.username or "") end
+  end
+  if #k == 0 or #u == 0 then return nil, "missing web api credentials" end
+
+  local want = {}
+  if type(game_ids) == "number" then
+    want[game_ids] = true
+  elseif type(game_ids) == "table" then
+    for k_id, v in pairs(game_ids) do
+      local n = tonumber(v == true and k_id or v)
+      if n and n > 0 then want[n] = true end
+    end
+  end
+
+  local m = math.max(1, math.min(1440, math.floor(tonumber(minutes) or 10)))
+  local url = string.format(
+    "https://retroachievements.org/API/API_GetUserRecentAchievements.php?y=%s&u=%s&m=%d",
+    utils.url_encode(k), utils.url_encode(u), m
+  )
+  local ok, res = pcall(net.get, url, {
+    source = "retroachievements",
+    user_agent = "RetroArch/1.19.0",
+    headers = { ["User-Agent"] = "RetroArch/1.19.0", ["Accept"] = "application/json" },
+    timeout = 10,
+  })
+  if not ok or not res or res.status ~= 200 or not res.body then
+    return nil, "http " .. tostring(res and res.status or "error")
+  end
+  local dec_ok, list = pcall(json.decode, res.body)
+  if not dec_ok or type(list) ~= "table" then return nil, "invalid json" end
+
+  local function parse_iso(s)
+    if type(s) ~= "string" then return nil end
+    local yr, mo, da, hr, mn, sc = s:match("^(%d+)-(%d+)-(%d+)%s+(%d+):(%d+):(%d+)")
+    if yr then
+      return os.time({ year = tonumber(yr), month = tonumber(mo), day = tonumber(da),
+        hour = tonumber(hr), min = tonumber(mn), sec = tonumber(sc) })
+    end
+    return nil
+  end
+
+  local unlocks = {}
+  for _, item in ipairs(list) do
+    if type(item) == "table" then
+      local gid = tonumber(item.GameID)
+      local aid = item.AchievementID or item.ID
+      if gid and want[gid] and aid then
+        local key = tostring(aid)
+        local ts = parse_iso(item.Date) or os.time()
+        if not unlocks[key] then unlocks[key] = { unlocked_time = ts } end
+      end
+    end
+  end
+  return unlocks
+end
+
+--- Lightweight keyless live-session unlock check (single dorequest.php?r=unlocks call, no patch download).
+function M.fetch_unlocks_keyless(game_id, username, token, hardcore)
+  local gid = tonumber(game_id) or 0
+  local u = tostring(username or "")
+  local t = tostring(token or "")
+  if gid <= 0 or #u == 0 or #t == 0 then return nil, "missing emulator credentials" end
+  local h = (hardcore ~= false) and 1 or 0
+  local url = string.format(
+    "https://retroachievements.org/dorequest.php?r=unlocks&g=%d&h=%d&u=%s&t=%s",
+    gid, h, utils.url_encode(u), utils.url_encode(t)
+  )
+  local ok, res = pcall(net.get, url, {
+    source = "retroachievements",
+    user_agent = "RetroArch/1.19.0",
+    headers = { ["User-Agent"] = "RetroArch/1.19.0" },
+    timeout = 10,
+  })
+  if not ok or not res or res.status ~= 200 or not res.body then
+    return nil, "http " .. tostring(res and res.status or "error")
+  end
+  local dec_ok, data = pcall(json.decode, res.body)
+  if not dec_ok or type(data) ~= "table" or type(data.UserUnlocks) ~= "table" then
+    return nil, "invalid unlocks response"
+  end
+  local unlocks = {}
+  local now = os.time()
+  for _, ach_id in ipairs(data.UserUnlocks) do
+    unlocks[tostring(ach_id)] = { unlocked_time = now }
+  end
+  return unlocks
 end
 
 --- A known game's unlocks, asked again (ADR-0060 amendment): one RetroAchievements profile is played on several devices,
@@ -1515,7 +1797,9 @@ function M.refresh_unlocks(s_appid, st, is_hardcore)
   local entry = require("registry").shortcut(s_appid)
   local creds = M.get_credentials(entry and entry.exe or "")
   local game_id = st.schema.ra_game_id
-  local ok, schema, unlocks = pcall(M.fetch_game_data, game_id, creds.username, creds.token, is_hardcore, creds.api_key)
+  local subset_opts = type(st.schema.ra_subset_ids) == "table" and #st.schema.ra_subset_ids > 0
+    and { subset_ids = st.schema.ra_subset_ids } or nil
+  local ok, schema, unlocks = pcall(M.fetch_game_data, game_id, creds.username, creds.token, is_hardcore, creds.api_key, subset_opts)
   if not ok or type(schema) ~= "table" or (schema.total or 0) == 0 or type(unlocks) ~= "table" then
     return st
   end
@@ -1706,17 +1990,27 @@ function M.get_emulator_status()
   end
 
   -- 1. RetroArch
+  local ok_els, els = pcall(require, "emu_log_setup")
+  local function log_info(name, dir)
+    if not (ok_els and els and els.state) then return nil, nil end
+    local st = els.state(name, dir)
+    return st, els.hint and els.hint(name, st) or nil
+  end
   local ra_dir = emu_dirs["retroarch"]
   local ra_conf = M.get_retroarch_config(ra_dir)
   local ra_detected = (ra_conf ~= nil) or (ra_dir and file_exists(ra_dir .. "/retroarch.exe")) or (ra_dir and file_exists(ra_dir .. "/retroarch"))
     or file_exists(appdata .. "/RetroArch/retroarch.exe") or false
   local ra_auth = (ra_conf and ra_conf.username and #ra_conf.username > 0 and ra_conf.token and #ra_conf.token > 0) or false
+  local ra_ls, ra_lh = nil, nil
+  if ra_detected then ra_ls, ra_lh = log_info("retroarch", ra_dir) end
   table.insert(list, {
     name = "RetroArch",
     detected = ra_detected,
     path = ra_conf and ra_conf.cfg_path or (ra_dir),
     username = ra_conf and ra_conf.username or nil,
     authenticated = ra_auth,
+    log_state = ra_ls,
+    log_hint = ra_lh,
     -- Shown in the emulator list: why a RetroArch that is there reads "not signed in" on this OS.
     note = (ra_conf and not ra_auth and ra_conf.keychain_present and not plat.is_windows())
       and "Its login is in RetroArch's encrypted keychain, which this plugin can open on Windows only. Add your RetroAchievements key under Add source." or nil,
@@ -1815,20 +2109,27 @@ function M.get_emulator_status()
       break
     end
   end
+  local dol_detected = dol_found or (emu_dirs["dolphin"] and file_exists(emu_dirs["dolphin"] .. "/Dolphin.exe")) or (emu_dirs["primehack"] and file_exists(emu_dirs["primehack"] .. "/Dolphin.exe")) or false
+  local dol_ls, dol_lh = nil, nil
+  if dol_detected then dol_ls, dol_lh = log_info("dolphin", emu_dirs["dolphin"] or emu_dirs["primehack"]) end
   table.insert(list, {
     name = "Dolphin / Primehack",
-    detected = dol_found or (emu_dirs["dolphin"] and file_exists(emu_dirs["dolphin"] .. "/Dolphin.exe")) or (emu_dirs["primehack"] and file_exists(emu_dirs["primehack"] .. "/Dolphin.exe")) or false,
+    detected = dol_detected,
     path = dol_p or (emu_dirs["dolphin"] or emu_dirs["primehack"]),
     username = dol_user,
     authenticated = dol_auth,
+    log_state = dol_ls,
+    log_hint = dol_lh,
   })
 
   -- 5. PPSSPP
-  local ppsspp_paths = present(
-    emu_dirs["ppsspp"] and (emu_dirs["ppsspp"] .. "/memstick/PSP/SYSTEM/ppsspp.ini"),
-    appdata .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini",
-    linux_find({ "PPSSPP/PSP/SYSTEM/ppsspp.ini" })
-  )
+  local ppsspp_paths = (ok_els and els and els.settings_paths)
+    and els.settings_paths("ppsspp", emu_dirs["ppsspp"])
+    or present(
+      emu_dirs["ppsspp"] and (emu_dirs["ppsspp"] .. "/memstick/PSP/SYSTEM/ppsspp.ini"),
+      appdata .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini",
+      linux_find({ "PPSSPP/PSP/SYSTEM/ppsspp.ini" })
+    )
   local ppsspp_found, ppsspp_user, ppsspp_auth, ppsspp_p = false, nil, false, nil
   for _, p in ipairs(ppsspp_paths) do
     if p and file_exists(p) then
@@ -1846,13 +2147,32 @@ function M.get_emulator_status()
       break
     end
   end
+  local ppsspp_detected = ppsspp_found or (emu_dirs["ppsspp"] and file_exists(emu_dirs["ppsspp"] .. "/PPSSPPWindows64.exe")) or false
+  local ppsspp_ls, ppsspp_lh = nil, nil
+  if ppsspp_detected then ppsspp_ls, ppsspp_lh = log_info("ppsspp", emu_dirs["ppsspp"]) end
   table.insert(list, {
     name = "PPSSPP",
-    detected = ppsspp_found or (emu_dirs["ppsspp"] and file_exists(emu_dirs["ppsspp"] .. "/PPSSPPWindows64.exe")) or false,
+    detected = ppsspp_detected,
     path = ppsspp_p or (emu_dirs["ppsspp"]),
     username = ppsspp_user,
     authenticated = ppsspp_auth,
+    log_state = ppsspp_ls,
+    log_hint = ppsspp_lh,
   })
+
+  -- 5b. Flycast (only shown when a shortcut runs Flycast)
+  if emu_dirs["flycast"] then
+    local fly_ls, fly_lh = log_info("flycast", emu_dirs["flycast"])
+    table.insert(list, {
+      name = "Flycast",
+      detected = true,
+      path = emu_dirs["flycast"],
+      username = nil,
+      authenticated = false,
+      log_state = fly_ls,
+      log_hint = fly_lh,
+    })
+  end
 
   -- 6. RPCS3 (PS3)
   local rpcs3_paths = present(

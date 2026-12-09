@@ -212,11 +212,49 @@ function M.parse_profile(html)
   return pid, services
 end
 
---- Parse an Exophase game achievement page HTML into a list of achievement definitions (pure).
+--- Clean an Exophase `<h3 class="dlc-add-on">` heading into a Steam achievement-set name (pure).
+local function clean_group_heading(raw)
+  local s = strip_tags(raw)
+  s = s:gsub("%s+[Aa]chievements$", ""):gsub("%s+[Tt]rophies$", ""):gsub("%s+[Aa]wards$", "")
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- Parse an Exophase game achievement page HTML into a list of achievement definitions, plus an optional `groups`
+--- array when `<h3 class="dlc-add-on">` sections are present (pure).
+--- Returns (list, groups) where `groups` is nil for single-group pages so existing 1-return callers keep working.
 function M.parse_awards_html(html)
-  if type(html) ~= "string" or html == "" then return nil end
+  if type(html) ~= "string" or html == "" then return nil, nil end
+
+  -- Find all DLC / add-on section headings in document order: `<h3 class="dlc-add-on"><span>...</span></h3>`.
+  local headers = {}
+  local hpos = 1
+  while true do
+    local s, e, tag_attrs, inner = html:find("<h3([^>]*)>(.-)</h3>", hpos)
+    if not s then break end
+    if tag_attrs:find("dlc%-add%-on", 1, false) then
+      local name = clean_group_heading(inner)
+      if name ~= "" then
+        headers[#headers + 1] = { pos = s, name = name }
+      end
+    end
+    hpos = e + 1
+  end
+
   local list, seen = {}, {}
-  for attrs, inner in html:gmatch("<li([^>]*)>(.-)</li>") do
+  local group_counts = {}
+  local has_headers = #headers > 0
+  local h_idx = 0
+  local cursor = 1
+
+  while true do
+    local s, e, attrs, inner = html:find("<li([^>]*)>(.-)</li>", cursor)
+    if not s then break end
+    cursor = e + 1
+    if has_headers then
+      while headers[h_idx + 1] and headers[h_idx + 1].pos < s do
+        h_idx = h_idx + 1
+      end
+    end
     local master = attrs:match('data%-master="(%d+)"')
     if master and master ~= "" and not seen[master] then
       local title_block = inner:match('<div[^>]*award%-title[^>]*>(.-)</div>')
@@ -236,6 +274,10 @@ function M.parse_awards_html(html)
         local hidden = cls:find(" secret ", 1, true) ~= nil
         local avg = tonumber(attrs:match('data%-average="([%d%.]+)"'))
         local id = "exophase:" .. master
+        local gid = has_headers and h_idx or nil
+        if gid ~= nil then
+          group_counts[gid] = (group_counts[gid] or 0) + 1
+        end
         list[#list + 1] = {
           id = id,
           name = name,
@@ -244,12 +286,27 @@ function M.parse_awards_html(html)
           unlockedIcon = icon,
           hidden = hidden,
           global_pct = avg,
+          group_id = gid,
         }
       end
     end
   end
-  if #list == 0 then return nil end
-  return list
+  if #list == 0 then return nil, nil end
+
+  if not has_headers then return list, nil end
+  local groups = {}
+  if (group_counts[0] or 0) > 0 then
+    groups[#groups + 1] = { id = 0, name = "", dlc_appid = 0, order = 0, kind = "base" }
+  end
+  for i, h in ipairs(headers) do
+    if (group_counts[i] or 0) > 0 then
+      groups[#groups + 1] = { id = i, name = h.name, dlc_appid = 0, order = i, kind = "dlc" }
+    end
+  end
+  if #groups > 1 or (#groups == 1 and groups[1].id ~= 0) then
+    return list, groups
+  end
+  return list, nil
 end
 
 --- Parse /public/player/<masterPlayerId>/game/<masterId>/earned?last=0 JSON -> { ["exophase:<id>"] = unix } (pure).
@@ -528,7 +585,9 @@ function M.achievements(store, title)
   end
 
   -- 1. Achievement definitions from the game's public awards page (cached for the session)
-  local defs = page_cache[game.endpoint_awards]
+  local cached_page = page_cache[game.endpoint_awards]
+  local defs = cached_page and cached_page.list or nil
+  local groups = cached_page and cached_page.groups or nil
   local from_page_cache = defs ~= nil
   if not defs then
     local res, err = get(game.endpoint_awards)
@@ -536,17 +595,17 @@ function M.achievements(store, title)
     local body = res and type(res.body) == "string" and res.body or ""
     local cf = is_cloudflare(body)
     if status == 200 and body ~= "" then
-      defs = M.parse_awards_html(body)
+      defs, groups = M.parse_awards_html(body)
       if defs then
-        page_cache[game.endpoint_awards] = defs
+        page_cache[game.endpoint_awards] = { list = defs, groups = groups }
         local sec, rar, ico = 0, 0, 0
         for _, d in ipairs(defs) do
           if d.hidden then sec = sec + 1 end
           if d.global_pct then rar = rar + 1 end
           if d.icon and d.icon ~= "" then ico = ico + 1 end
         end
-        logger:info(string.format("[store:exophase] page store=%s ok=true status=200 parsed=%d secret=%d rarity=%d icons=%d",
-          tostring(store), #defs, sec, rar, ico))
+        logger:info(string.format("[store:exophase] page store=%s ok=true status=200 parsed=%d groups=%d secret=%d rarity=%d icons=%d",
+          tostring(store), #defs, groups and #groups or 0, sec, rar, ico))
       end
     end
     if not defs then
@@ -600,6 +659,7 @@ function M.achievements(store, title)
     key = tostring(game.master_id),
     title = title or game.title,
     achievements = defs,
+    groups = groups,
     unlocks = unlocks,
   }
 end

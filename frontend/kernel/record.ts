@@ -142,6 +142,16 @@ export function isFallbackMetadata(m: GameMetadata | null | undefined): boolean 
         blank(m.description) && blank(m.short_description) && blank(m.developers) && blank(m.publishers) && blank(m.genres);
 }
 
+/** One achievement set / group of a schema (0 = Steam Base Game; >= 1 = DLC, bonus, or named set). */
+export interface AchievementGroupRecord {
+    id: number;
+    name?: string;
+    /** Real Steam DLC AppID (> 0) when known; 0 for non-DLC or non-Steam sets. */
+    dlc_appid?: number;
+    order?: number;
+    kind?: "base" | "dlc" | "bonus" | "challenge" | "specialty";
+}
+
 /** One achievement of a schema (moved from rpc.ts in M3.5, plan § 7.0 D12). */
 export interface AchievementSchemaItem {
     id: string;
@@ -153,6 +163,8 @@ export interface AchievementSchemaItem {
     global_pct: number;
     /** A secret achievement: Steam lists it only once unlocked (bHidden; PS3/PS4/native-port trophies). */
     hidden?: boolean;
+    /** Which group in `schema.groups` owns this achievement (defaults to 0 = Base Game). */
+    group_id?: number;
 }
 
 /** An app's achievement schema as the backend stores it (moved from rpc.ts in M3.5). */
@@ -160,6 +172,8 @@ export interface AchievementSchemaRecord {
     native_appid: number;
     total: number;
     achievements: AchievementSchemaItem[];
+    /** Achievement sets/groups; absent or `{}` (Lua empty table) means a single flat Base Game set. */
+    groups?: AchievementGroupRecord[];
     fetched_at?: number;
 }
 

@@ -287,6 +287,7 @@ function M.provide_achievements(data)
   local schema = {
     native_appid = 0, total = #items, achievements = items, source = source, fetched_at = now(),
     title = text(data.schema.title),
+    groups = (type(data.schema.groups) == "table" and #data.schema.groups > 0) and data.schema.groups or nil,
   }
   -- The Steam match: the saved mapping, else the game's title (exact store-search hit); either way the achievements must agree.
   local native = tonumber(data.native) or saved_native(appid)

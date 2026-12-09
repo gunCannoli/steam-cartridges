@@ -45,8 +45,8 @@ M.deps = {
 }
 
 --- The schema's shape version: a schema stored with another one is built again (src_native_ports).
---- 3: icons are PNG files, no longer data: URLs (ADR-0126).
-M.SCHEMA_VERSION = 3
+--- 4: adds native Steam Achievement Sets (`groups` + `group_id`, e.g. Bloodborne The Old Hunters and pack groups).
+M.SCHEMA_VERSION = 4
 
 --- PlayStation trophy points by grade (the shadPS4 source's values: PSN's current platinum weight).
 M.POINTS = { P = 300, G = 90, S = 30, B = 15 }
@@ -500,9 +500,22 @@ end
 --- The achievement schema of the port's game; `icons` = { [trophy id number] = data URL } or nil.
 function M.schema(port, icons, title)
   local game, list, n = port.def.game, {}, 0
+  local has_explicit_groups = type(game.groups) == "table" and #game.groups > 0
+  local has_dlc = false
+  if not has_explicit_groups then
+    for _, t in ipairs(game.trophies) do
+      if t.dlc == true then has_dlc = true break end
+    end
+  end
   for _, t in ipairs(game.trophies) do
     local icon = icons and icons[t.id] or ""
     if icon ~= "" then n = n + 1 end
+    local gid = nil
+    if has_explicit_groups then
+      gid = type(t.group_id) == "number" and t.group_id or 0
+    elseif has_dlc then
+      gid = t.dlc == true and 1 or 0
+    end
     list[#list + 1] = {
       id = tostring(t.id),
       name = t.name,
@@ -514,6 +527,25 @@ function M.schema(port, icons, title)
       ttype = t.grade,
       hidden = t.hidden == true,
       dlc = t.dlc == true,
+      group_id = gid,
+    }
+  end
+  local groups = nil
+  if has_explicit_groups then
+    groups = {}
+    for _, g in ipairs(game.groups) do
+      groups[#groups + 1] = {
+        id = tonumber(g.id) or 0,
+        name = tostring(g.name or ""),
+        dlc_appid = tonumber(g.dlc_appid) or 0,
+        order = tonumber(g.order) or (tonumber(g.id) or 0),
+        kind = g.kind or ((tonumber(g.id) or 0) > 0 and "dlc" or "base"),
+      }
+    end
+  elseif has_dlc then
+    groups = {
+      { id = 0, name = "", dlc_appid = 0, order = 0, kind = "base" },
+      { id = 1, name = tostring(game.dlc_title or "DLC"), dlc_appid = 0, order = 1, kind = "dlc" },
     }
   end
   return {
@@ -528,6 +560,7 @@ function M.schema(port, icons, title)
     icons = n,
     fetched_at = os.time(),
     achievements = list,
+    groups = groups,
   }
 end
 

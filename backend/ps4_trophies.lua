@@ -83,6 +83,8 @@ function M.parse_trop_xml(xml_text, base_dir)
                    "CUSA_UNKNOWN"
   title_id = title_id:gsub("%s+", "")
 
+  local ps3 = require("ps3_trophies")
+  local group_names = ps3.parse_xml_groups(xml_text)
   local achievements = {}
   local base_uri = (base_dir or ""):gsub("\\", "/")
   if #base_uri > 0 and not base_uri:match("/$") then
@@ -91,6 +93,7 @@ function M.parse_trop_xml(xml_text, base_dir)
 
   for trophy_block in xml_text:gmatch("<trophy%s+[^>]*>.-</trophy>") do
     local id = trophy_block:match('id="([^"]+)"') or trophy_block:match('<id>([^<]+)</id>')
+    local gid = tonumber(trophy_block:match('gid="([^"]+)"')) or 0
     local hidden = (trophy_block:match('hidden="([^"]+)"') == "yes") or
                    (trophy_block:match('<hidden>([^<]+)</hidden>') == "yes")
     local ttype = (trophy_block:match('ttype="([^"]+)"') or
@@ -99,8 +102,8 @@ function M.parse_trop_xml(xml_text, base_dir)
     local detail = trophy_block:match("<detail>(.-)</detail>") or
                    trophy_block:match("<description>(.-)</description>") or ""
 
-    name = require("ps3_trophies").xml_text(name)
-    detail = require("ps3_trophies").xml_text(detail)
+    name = ps3.xml_text(name)
+    detail = ps3.xml_text(detail)
 
     local metrics = TROPHY_METRICS[ttype] or TROPHY_METRICS.B
 
@@ -134,14 +137,17 @@ function M.parse_trop_xml(xml_text, base_dir)
         global_pct = metrics.global_pct,
         ttype = ttype,
         hidden = hidden,
+        group_id = gid,
       })
     end
   end
 
+  local groups = ps3.build_xml_groups(achievements, group_names)
   return {
     title_id = title_id,
     total = #achievements,
     achievements = achievements,
+    groups = groups,
   }
 end
 
@@ -441,6 +447,7 @@ function M.get_or_fetch(shortcut_appid)
     total = parsed_schema.total,
     fetched_at = os.time(),
     achievements = parsed_schema.achievements,
+    groups = parsed_schema.groups,
   }
 
   -- 6. Save in achievements_store (atomic sync)

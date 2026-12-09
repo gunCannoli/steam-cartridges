@@ -17,6 +17,15 @@ export interface SteamAchievementItem {
     flCurrentProgress?: number;
     flMaxProgress?: number;
     flAchieved?: number; // Global unlock percentage
+    /** Achievement set / group id (0 = Base Game; >= 1 = additional / DLC / bonus set). Ours, fed into React Query schema. */
+    nGroupId?: number;
+}
+
+export interface SteamAchievementGroup {
+    id: number;
+    name?: string;
+    dlcappid: number;
+    order: number;
 }
 
 export interface SteamAppAchievements {
@@ -30,6 +39,8 @@ export interface SteamAppAchievements {
     vecAchievedHidden: SteamAchievementItem[];
     /** Locked hidden achievements: counted in nTotal, fed to AchievementsFullStore's `hidden` map. Ours, not Steam's. */
     vecHidden: SteamAchievementItem[];
+    /** Optional achievement sets/groups; absent or empty means a single Base Game group (id 0). Ours, fed into React Query. */
+    vecGroups?: SteamAchievementGroup[];
 }
 
 /** One entry of Steam's `appAchievementProgressCache.m_achievementProgress.mapCache`, in Steam's own shape (ADR-0045). */
@@ -43,5 +54,11 @@ export interface AchievementProgress {
     /** Unix seconds. Steam asks its server again for an entry older than the game's rt_last_time_played. */
     cache_time: number;
     vetted: boolean;
+    /** Steam 1794424036+ (nVersion 4) per-set completion counts read by GetCompletedGroups(appid). */
+    groups_completed_base?: number;
+    groups_total_base?: number;
+    groups_completed_dlc?: number;
+    groups_total_dlc?: number;
+    base_game_total?: number;
 }
 

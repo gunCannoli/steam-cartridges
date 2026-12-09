@@ -15,10 +15,9 @@ function M.strip_html(s)
   return (s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
---- The stored schema's layout. 2: names, descriptions, icons and `hidden` matched to the WebAPI ids by `api_name`
---- (the community page became a React page in 2026, so the old HTML rows are gone and a schema built from them holds
---- raw ids and no icons); get_or_fetch rebuilds an older one.
-M.SCHEMA_VERSION = 2
+--- The stored schema's layout. 3: adds Steam native achievement `groups` and per-achievement `group_id`
+--- (v2 had names, descriptions, icons and `hidden` matched by `api_name` without groups); get_or_fetch rebuilds older ones.
+M.SCHEMA_VERSION = 3
 
 --- Text of the page's embedded JSON (a JSON string inside a script's JS string literal): one JS unescape, then JSON's.
 local function unescape_embedded(s)
@@ -27,11 +26,147 @@ local function unescape_embedded(s)
   return ok and type(decoded) == "string" and decoded or s
 end
 
+--- Extracts a balanced JSON array `[...]` starting at `start_pos` in plain JSON text `s`.
+local function extract_json_array(s, start_pos)
+  if s:sub(start_pos, start_pos) ~= "[" then return nil end
+  local depth = 0
+  local in_str = false
+  local esc = false
+  local len = #s
+  for i = start_pos, len do
+    local b = s:byte(i)
+    if in_str then
+      if esc then
+        esc = false
+      elseif b == 92 then -- '\'
+        esc = true
+      elseif b == 34 then -- '"'
+        in_str = false
+      end
+    else
+      if b == 34 then -- '"'
+        in_str = true
+      elseif b == 91 then -- '['
+        depth = depth + 1
+      elseif b == 93 then -- ']'
+        depth = depth - 1
+        if depth == 0 then
+          return s:sub(start_pos, i), i
+        end
+      end
+    end
+  end
+  return nil
+end
+
+--- Finds the end of a JS double-quoted string literal starting from `pos` (inside the string).
+local function find_js_string_end(s, pos)
+  local len = #s
+  local i = pos
+  while i <= len do
+    local b = s:byte(i)
+    if b == 92 then -- '\' skips next char
+      i = i + 2
+    elseif b == 34 then -- unescaped '"'
+      return i
+    else
+      i = i + 1
+    end
+  end
+  return len + 1
+end
+
+--- Decodes the dehydrated `groups` array from Steam's Community achievements page, returning (items, groups) or nil.
+local function parse_community_groups_json(html)
+  local function try_decode(arr_json)
+    if not arr_json or arr_json:sub(1, 1) ~= "[" then return nil end
+    local ok, decoded = pcall(json.decode, arr_json)
+    if not ok or type(decoded) ~= "table" or #decoded == 0 then return nil end
+
+    local items, groups, seen = {}, {}, {}
+    local found_any_ach = false
+    for idx, g in ipairs(decoded) do
+      if type(g) == "table" and type(g.achievements) == "table" then
+        if g.developeronly ~= true and g.ispublic ~= false then
+          local gid = tonumber(g.id) or 0
+          local group_has_ach = false
+          for _, a in ipairs(g.achievements) do
+            if type(a) == "table" and type(a.api_name) == "string" and #a.api_name > 0 then
+              found_any_ach = true
+              group_has_ach = true
+              if not seen[a.api_name] then
+                seen[a.api_name] = true
+                items[#items + 1] = {
+                  api_name = a.api_name,
+                  name = tostring(a.name or ""),
+                  description = tostring(a.description or ""),
+                  hidden = a.hidden == true,
+                  icon = tostring(a.icon_achieved or ""),
+                  icon_locked = tostring(a.icon_unachieved or ""),
+                  group_id = tonumber(a.groupid) or gid,
+                }
+              end
+            end
+          end
+          if group_has_ach then
+            local dlc = tonumber(g.dlcappid) or 0
+            groups[#groups + 1] = {
+              id = gid,
+              name = tostring(g.name or ""),
+              dlc_appid = dlc > 0 and dlc or 0,
+              order = tonumber(g.order) or (idx - 1),
+              kind = dlc > 0 and "dlc" or "base",
+            }
+          end
+        end
+      end
+    end
+    if found_any_ach and #items > 0 then
+      return items, groups
+    end
+    return nil
+  end
+
+  -- 1. Escaped JSON inside a JS string literal (current React SSR dehydrated state): \"groups\":[...]
+  local pos = 1
+  while true do
+    local s_pos, e_pos = html:find('\\"groups\\":%[', pos)
+    if not s_pos then break end
+    local js_end = find_js_string_end(html, e_pos)
+    local raw = html:sub(e_pos, js_end - 1)
+    local unescaped = raw:gsub("\\(.)", "%1")
+    local arr_json = extract_json_array(unescaped, 1)
+    local items, groups = try_decode(arr_json)
+    if items then return items, groups end
+    pos = e_pos + 1
+  end
+
+  -- 2. Raw unescaped JSON (e.g. <script type="application/json">): "groups":[...]
+  pos = 1
+  while true do
+    local s_pos, e_pos = html:find('"groups":%[', pos)
+    if not s_pos then break end
+    local arr_json = extract_json_array(html, e_pos)
+    local items, groups = try_decode(arr_json)
+    if items then return items, groups end
+    pos = e_pos + 1
+  end
+
+  return nil
+end
+
 --- Parses the achievements embedded in the community page's dehydrated React query state into a list of
---- { api_name, name, description, hidden, icon, icon_locked }, keyed by Steam's own api_name (no row order to trust).
+--- { api_name, name, description, hidden, icon, icon_locked, group_id? } plus optional `groups` list,
+--- keyed by Steam's own api_name (no row order to trust).
 function M.parse_community_state(html)
   local items, seen = {}, {}
-  if not html or #html == 0 then return items end
+  if not html or #html == 0 then return items, nil end
+
+  local json_items, json_groups = parse_community_groups_json(html)
+  if json_items and #json_items > 0 then
+    return json_items, json_groups
+  end
+
   local q = '\\"'
   local pattern = table.concat({
     q, 'api_name', q, ':', q, '(.-)', q, ',', q, 'name', q, ':', q, '(.-)', q, ',', q, 'description', q, ':', q, '(.-)', q, ',',
@@ -53,7 +188,7 @@ function M.parse_community_state(html)
       }
     end
   end
-  return items
+  return items, nil
 end
 
 --- Parses Steam Community achievements HTML page into list of { icon, name, description }
@@ -97,7 +232,7 @@ function M.parse_webapi_percentages(body)
 end
 
 --- Merges WebAPI percentages and Community HTML into canonical schema.
-function M.merge_schema(native_appid, webapi_items, html_items)
+function M.merge_schema(native_appid, webapi_items, html_items, html_groups)
   local achievements = {}
   html_items = html_items or {}
 
@@ -118,6 +253,7 @@ function M.merge_schema(native_appid, webapi_items, html_items)
       icon = html and html.icon or "",
       hidden = html and html.hidden == true or nil,
       global_pct = api_item.percent,
+      group_id = html and html.group_id or nil,
     }
   end
 
@@ -127,6 +263,7 @@ function M.merge_schema(native_appid, webapi_items, html_items)
     total = #achievements,
     fetched_at = os.time(),
     achievements = achievements,
+    groups = (type(html_groups) == "table" and #html_groups > 0) and html_groups or nil,
   }
 end
 
@@ -168,10 +305,18 @@ function M.fetch(native_appid, http_get_json, http_get_html)
 
   local html_url = "https://steamcommunity.com/stats/" .. id .. "/achievements/"
   local html_body = get_html(html_url)
-  local html_items = html_body and M.parse_community_state(html_body) or {}
-  if #html_items == 0 and html_body then html_items = M.parse_community_html(html_body) end
+  local html_items, html_groups
+  if html_body then
+    html_items, html_groups = M.parse_community_state(html_body)
+  else
+    html_items = {}
+  end
+  if #html_items == 0 and html_body then
+    html_items = M.parse_community_html(html_body)
+    html_groups = nil
+  end
 
-  local schema = M.merge_schema(id, webapi_items, html_items)
+  local schema = M.merge_schema(id, webapi_items, html_items, html_groups)
   -- A page we could not read leaves raw ids and no icons: kept (the API's list is true), built again at the next refresh.
   if #html_items == 0 then schema.unreadable = true end
   return schema

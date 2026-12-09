@@ -102,6 +102,7 @@ import {
     getLocalAchievements,
     getLocalSchema,
 } from "./surfaces/achievements";
+import { createOverlayAchievementsSurface } from "./surfaces/overlay-achievements";
 import {
     createToastsSurface,
     dispatchAchievementToast,
@@ -1062,6 +1063,8 @@ async function init() {
     // ===== Native Achievements Subsystem =====
     // Steam's achievement stores (surfaces/achievements, plan M3.5); the loader below feeds them.
     runner.register(createAchievementsSurface({ ...surfaceDeps, log: (message) => bus.emit("surface.report", { area: "grey", message }) }));
+    // Steam's Desktop Overlay toolbar Achievements button and Game Overview window (surfaces/overlay-achievements).
+    runner.register(createOverlayAchievementsSurface({ ...surfaceDeps, playtimeOf: (appid) => playtime.of(appid) }));
     // Steam's notification toasts (surfaces/toasts, plan M3.6).
     runner.register(createToastsSurface(surfaceDeps));
     runner.installAll();

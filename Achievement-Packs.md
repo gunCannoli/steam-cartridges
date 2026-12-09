@@ -11,6 +11,7 @@ program your shortcut starts, the game uses it; for any other game, pick the pac
 - [Writing a pack](#writing-a-pack)
 - [Where the achievements file is: `files`](#where-the-achievements-file-is-files)
 - [Icons](#icons)
+- [Achievement sets (groups)](#achievement-sets-groups)
 - [The platinum](#the-platinum)
 - [Which pack is used](#which-pack-is-used)
 - [Checking a pack](#checking-a-pack)
@@ -74,6 +75,7 @@ A pack has four fields:
 | `exe` | The program your Steam shortcut starts, as in its **Target** (`"Dusklight.exe"`, any case). For a common name such as `game.exe`, add its folder: `"Dusklight/game.exe"`. |
 | `files` | Where the game writes its achievements (below). |
 | `achievements` | The list, **in the game's own order**. Each has a `name` and a `description`. |
+| `groups` | Optional: splits the list into Steam's native **Achievement Sets** (e.g. Base Game + DLC or Bonus sets; [see below](#achievement-sets-groups)). |
 
 Each achievement may also have:
 
@@ -83,6 +85,7 @@ Each achievement may also have:
 | `rarity` | The percent of players who have it (`22.5`): Steam's "x% of players" line. |
 | `platinum` | `true` on the one achievement that unlocks itself when all the others are (below). |
 | `ra_icon` | A RetroAchievements badge name (`"476109"`) used as this achievement's icon, when you have a RetroAchievements key (see Icons). Letters and digits only. |
+| `group_id` | Which entry in `groups` owns this achievement (`0` = Base Game, `1+` = an extra set). Requires top-level `groups`. |
 | `id` | Only when the game's file names achievements by its own keys (`"hero_of_twilight"`). Without it, an achievement's id is **its position in the list, starting at 0**: the first is 0, the second 1. Games that number their achievements (`trophy 5 unlocked`) need no `id` at all. |
 
 A pack never says how the game's file is laid out: Steam Cartridges finds your achievements' ids and names in it by
@@ -134,6 +137,34 @@ No field is needed. Each achievement takes the first icon it finds:
 
 Icons are PNG only, up to 512 KB each, shrunk to Steam's achievement icon size. After adding some, press **Fetch now** in
 the game's Manual Edit page (or restart Steam).
+
+## Achievement sets (groups)
+
+A pack can split its achievements into Steam's native **Achievement Sets** (collapsible Base Game / DLC / Bonus sections, multi-segment progress bar, and per-set completion counts in Desktop, Big Picture, and the In-Game Overlay).
+
+Add a top-level `groups` array and set `group_id` on each achievement:
+
+```json
+{
+  "id": "my_game",
+  "exe": ["MyGame.exe"],
+  "files": ["{game}/saves/achievements.json"],
+  "groups": [
+    { "id": 0, "name": "", "order": 0 },
+    { "id": 1, "name": "The Old Hunters", "order": 1 },
+    { "id": 2, "name": "Bonus Challenges", "order": 2 }
+  ],
+  "achievements": [
+    { "name": "First Victory", "description": "Finish the main story.", "group_id": 0 },
+    { "name": "Old Hunter's Essence", "description": "Collect every expansion weapon.", "group_id": 1 },
+    { "name": "No-Hit Run", "description": "Clear the boss rush without taking damage.", "group_id": 2 }
+  ]
+}
+```
+
+- `id: 0` is always Steam's **Base Game** set (`name` may be `""`; Steam fills in its localized "Base Game" label). Any achievement without `group_id` defaults to `0`.
+- `id: 1, 2, ...` are additional named sets (`name` is required; optional `order` controls display order, defaulting to `id`).
+- Empty groups (groups with no achievements pointing to them) are omitted automatically.
 
 ## The platinum
 

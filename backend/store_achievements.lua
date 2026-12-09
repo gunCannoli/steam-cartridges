@@ -89,7 +89,7 @@ local function fetch_xbox(copy)
     if res and #res.achievements > 0 then
       local unlocks = {}
       for id, at in pairs(res.unlocks or {}) do unlocks[tostring(id)] = tonumber(at) or 0 end
-      return { source = "xbox", key = tostring(copy.titleId), title = copy.title, achievements = res.achievements, unlocks = unlocks }
+      return { source = "xbox", key = tostring(copy.titleId), title = copy.title, achievements = res.achievements, groups = res.groups, unlocks = unlocks }
     end
     local set = try_exophase("xbox", copy.title)
     if set then return set end

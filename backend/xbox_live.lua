@@ -288,6 +288,36 @@ function M.achievements(title_id)
   if not body or type(body.achievements) ~= "table" then return nil, "bad answer" end
   local out = { achievements = {}, unlocks = {} }
   M.log_fields(title_id, body.achievements)
+  -- Detect distinct titleAssociations (only emit groups when > 1 distinct association exists).
+  local assoc_order, assoc_by_tid = {}, {}
+  local primary_tid = tostring(title_id or "")
+  for _, a in ipairs(body.achievements) do
+    local ta = type(a) == "table" and type(a.titleAssociations) == "table" and a.titleAssociations[1] or nil
+    local tid = ta and ta.id ~= nil and tostring(ta.id) or nil
+    local tname = ta and type(ta.name) == "string" and ta.name or ""
+    if tid and tname ~= "" and not assoc_by_tid[tid] then
+      assoc_by_tid[tid] = tname
+      assoc_order[#assoc_order + 1] = tid
+    end
+  end
+  local tid_to_gid = nil
+  if #assoc_order > 1 then
+    tid_to_gid = {}
+    local groups = {}
+    local next_gid = 1
+    for _, tid in ipairs(assoc_order) do
+      if tid == primary_tid or (not assoc_by_tid[primary_tid] and #groups == 0) then
+        tid_to_gid[tid] = 0
+        groups[#groups + 1] = { id = 0, name = "", dlc_appid = 0, order = 0, kind = "base" }
+      else
+        tid_to_gid[tid] = next_gid
+        groups[#groups + 1] = { id = next_gid, name = assoc_by_tid[tid], dlc_appid = 0, order = next_gid, kind = "dlc" }
+        next_gid = next_gid + 1
+      end
+    end
+    table.sort(groups, function(x, y) return x.order < y.order end)
+    out.groups = groups
+  end
   for _, a in ipairs(body.achievements) do
     if type(a) == "table" and a.id ~= nil then
       local id = tostring(a.id)
@@ -295,6 +325,12 @@ function M.achievements(title_id)
       local gamerscore = 0
       for _, r in ipairs(type(a.rewards) == "table" and a.rewards or {}) do
         if type(r) == "table" and r.type == "Gamerscore" then gamerscore = tonumber(r.value) or 0 end
+      end
+      local gid = nil
+      if tid_to_gid then
+        local ta = type(a.titleAssociations) == "table" and a.titleAssociations[1] or nil
+        local tid = ta and ta.id ~= nil and tostring(ta.id) or ""
+        gid = tid_to_gid[tid] or 0
       end
       out.achievements[#out.achievements + 1] = {
         id = id,
@@ -304,6 +340,7 @@ function M.achievements(title_id)
         global_pct = tonumber(type(a.rarity) == "table" and a.rarity.currentPercentage) or 0,
         hidden = a.isSecret == true,
         gamerscore = gamerscore,
+        group_id = gid,
       }
       if a.progressState == "Achieved" then
         local at = type(a.progression) == "table" and iso_date.instant(a.progression.timeUnlocked) or nil

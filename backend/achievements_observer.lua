@@ -480,23 +480,27 @@ function M._reset_watching() watching = {}; xenia_paths = {} end
 watch_begin = function(s_appid, st, sc_match, exe_dir, log_list, port, progress_files)
   local w = watching[s_appid]
   if w then return w end
-  w = { started = os.time(), checks = 0, log_hits = 0, log_new = 0, web_new = 0 }
-  watching[s_appid] = w
   local kinds, seen = {}, {}
   for _, p in ipairs(log_list or {}) do
     local k = M.log_kind(p)
     if not seen[k] then seen[k] = true; kinds[#kinds + 1] = k end
   end
   local emulator = emulator_of(sc_match)
+  local emu_log_state = require("emu_log_setup").state(emulator, exe_dir or "")
+  local want_kind = LOG_EMULATORS[emulator]
+  local log_live = (emu_log_state == "on") and (want_kind ~= nil and seen[want_kind] == true)
+  w = { started = os.time(), checks = 0, log_hits = 0, log_new = 0, web_new = 0, log_live = log_live }
+  watching[s_appid] = w
   local ra = require("ra_live").session(s_appid, st)
   local web = not ra and "no (not a RetroAchievements set)"
     or not ra.enabled and "no (RetroAchievements is off)"
+    or log_live and string.format("at quit only (live log; key=%s)", ra.key and "yes" or "no")
     or string.format("every %ds (key=%s) and at quit", ra.interval, ra.key and "yes" or "no")
   pcall(function()
     require("plog").event("observer", string.format(
       "game %d: watching: source=%s emulator=%s logs=%d (%s) emulator-log=%s trophy-files=%d port=%s web-check=%s",
       s_appid, tostring(st.source or (ra and "retroachievements") or "other"), emulator, #(log_list or {}),
-      #kinds > 0 and table.concat(kinds, ",") or "none", require("emu_log_setup").state(emulator, exe_dir or ""),
+      #kinds > 0 and table.concat(kinds, ",") or "none", emu_log_state,
       #M.trophy_files(st.schema, sc_match, exe_dir or "") + (progress_files or 0), port and "yes" or "no", web))
   end)
   return w
@@ -611,7 +615,7 @@ function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
   save_offsets()
 
   -- 3b. The RetroAchievements profile (ADR-0133): the emulators that write no log, or one the observer cannot read.
-  local web = require("ra_live").ask(s_appid, st, { final = is_final, log_hits = w.log_hits })
+  local web = require("ra_live").ask(s_appid, st, { final = is_final, log_hits = w.log_hits, log_live = w.log_live })
   for id, info in pairs(web) do
     if not candidate_unlocks[id] then
       candidate_unlocks[id] = info

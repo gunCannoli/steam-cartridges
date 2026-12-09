@@ -66,24 +66,77 @@ local function candidates(exe_dir, portable_rels, windows_rels, linux_rels)
   return out
 end
 
+--- Where PPSSPP keeps its memstick folder (portable next to the exe, custom path in installed.txt, Documents/OneDrive, AppData).
+local function ppsspp_memstick_dirs(exe_dir)
+  local plat = require("platform")
+  local out, seen = {}, {}
+  local function add(d)
+    if type(d) ~= "string" or #d == 0 then return end
+    local norm = d:gsub("\\", "/"):gsub("/+$", "")
+    local key = plat.is_windows() and norm:lower() or norm
+    if #norm > 0 and not seen[key] then
+      seen[key] = true
+      out[#out + 1] = norm
+    end
+  end
+  if exe_dir and #exe_dir > 0 then
+    local installed = read(exe_dir .. "/installed.txt")
+    if installed then
+      local custom = installed:match("^%s*(.-)%s*$")
+      if custom and #custom > 0 then add(custom) end
+    end
+    add(exe_dir .. "/memstick")
+    add(exe_dir)
+  end
+  if plat.is_windows() then
+    local prof = env("USERPROFILE")
+    if #prof > 0 then
+      add(prof .. "/Documents/PPSSPP")
+      add(prof .. "/OneDrive/Documents/PPSSPP")
+    end
+    local appdata = env("APPDATA")
+    if #appdata > 0 then add(appdata .. "/PPSSPP") end
+  end
+  return out
+end
+
 --- Where each emulator keeps the settings file read here (portable install first).
 function M.settings_paths(emulator, exe_dir)
-  local docs = env("USERPROFILE") .. "/Documents"
+  local prof = env("USERPROFILE")
+  local docs = #prof > 0 and (prof .. "/Documents") or ""
+  local onedrive_docs = #prof > 0 and (prof .. "/OneDrive/Documents") or ""
   if emulator == "dolphin" then
-    return candidates(exe_dir, { "/User/Config/Logger.ini" },
-      { docs .. "/Dolphin Emulator/Config/Logger.ini", env("APPDATA") .. "/Dolphin Emulator/Config/Logger.ini" },
-      { "dolphin-emu/Logger.ini" })
+    local win = {}
+    if #docs > 0 then win[#win + 1] = docs .. "/Dolphin Emulator/Config/Logger.ini" end
+    if #onedrive_docs > 0 then win[#win + 1] = onedrive_docs .. "/Dolphin Emulator/Config/Logger.ini" end
+    local appdata = env("APPDATA")
+    if #appdata > 0 then win[#win + 1] = appdata .. "/Dolphin Emulator/Config/Logger.ini" end
+    return candidates(exe_dir, { "/User/Config/Logger.ini" }, win, { "dolphin-emu/Logger.ini" })
   elseif emulator == "ppsspp" then
-    return candidates(exe_dir, { "/memstick/PSP/SYSTEM/ppsspp.ini" },
-      { docs .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini" }, { "ppsspp/PSP/SYSTEM/ppsspp.ini" })
+    local plat = require("platform")
+    local out = {}
+    for _, dir in ipairs(ppsspp_memstick_dirs(exe_dir)) do out[#out + 1] = dir .. "/PSP/SYSTEM/ppsspp.ini" end
+    if not plat.is_windows() then
+      for _, p in ipairs(plat.locate({ "ppsspp/PSP/SYSTEM/ppsspp.ini" }, function() return false end) or {}) do
+        out[#out + 1] = p
+      end
+    end
+    return out
   end
   return {}
 end
 
 --- PPSSPP's own log file (Developer tools > Log to file): PSP/SYSTEM/DUMP/log.txt in its memstick folder.
 function M.ppsspp_log_paths(exe_dir)
-  return candidates(exe_dir, { "/memstick/PSP/SYSTEM/DUMP/log.txt" },
-    { env("USERPROFILE") .. "/Documents/PPSSPP/PSP/SYSTEM/DUMP/log.txt" }, { "ppsspp/PSP/SYSTEM/DUMP/log.txt" })
+  local plat = require("platform")
+  local out = {}
+  for _, dir in ipairs(ppsspp_memstick_dirs(exe_dir)) do out[#out + 1] = dir .. "/PSP/SYSTEM/DUMP/log.txt" end
+  if not plat.is_windows() then
+    for _, p in ipairs(plat.locate({ "ppsspp/PSP/SYSTEM/DUMP/log.txt" }, function() return false end) or {}) do
+      out[#out + 1] = p
+    end
+  end
+  return out
 end
 
 --- From the settings text: the token for the log line.
@@ -133,6 +186,31 @@ function M.state(emulator, exe_dir)
     return "no-unlock-line"
   end
   return "n/a"
+end
+
+--- Short user-facing hint explaining how unlocks arrive for this emulator, or nil when nothing needs action.
+function M.hint(emulator, state)
+  if state == "on" then return "Live log active (instant unlocks)." end
+  if emulator == "flycast" or state == "no-unlock-line" then
+    return "Release builds don't log unlocks; checked via RetroAchievements profile while playing."
+  end
+  if type(state) == "string" and state:sub(1, 4) == "off(" then
+    local missing = state:sub(5, -2)
+    if emulator == "dolphin" or emulator == "primehack" then
+      return "Live log off (" .. missing .. "). In Dolphin: View > Show Log Configuration > enable Write to File, Verbosity = Info, and RetroAchievements."
+    elseif emulator == "ppsspp" then
+      return "Live log off (" .. missing .. "). In PPSSPP: Settings > Tools > Developer tools > enable Log to file and set Achievements log level to Info."
+    elseif emulator == "retroarch" then
+      return "Live log off (" .. missing .. "). In RetroArch: Settings > Logging > enable Logging Verbosity and Log to File."
+    end
+  elseif state == "no-config" then
+    if emulator == "dolphin" or emulator == "primehack" then
+      return "Logger.ini not found; unlocks use the RetroAchievements profile check."
+    elseif emulator == "ppsspp" then
+      return "ppsspp.ini not found; unlocks use the RetroAchievements profile check."
+    end
+  end
+  return nil
 end
 
 return M

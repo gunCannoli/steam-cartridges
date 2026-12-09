@@ -208,6 +208,66 @@ function M.clean_stored_text(schema)
   return changed
 end
 
+--- Parses `<group id="...">` names from Sony's TROPCONF.SFM / TROP.SFM / TROP.XML into `{ [num_id] = name }`.
+function M.parse_xml_groups(xml_text)
+  local names = {}
+  if type(xml_text) ~= "string" or #xml_text == 0 then return names end
+  local pos = 1
+  while true do
+    local s, e, attrs, slash = xml_text:find("<group%s+([^>]-)(/?)>", pos)
+    if not s then break end
+    local id = tonumber(attrs:match('id="([^"]+)"'))
+    if slash == "/" then
+      if id and names[id] == nil then names[id] = "" end
+      pos = e + 1
+    else
+      local ce = select(2, xml_text:find("</group>", e + 1, true))
+      local block = xml_text:sub(s, ce or e)
+      if id then
+        local gname = block:match("<name>(.-)</name>")
+        if gname then names[id] = M.xml_text(gname) elseif names[id] == nil then names[id] = "" end
+      end
+      pos = (ce or e) + 1
+    end
+  end
+  return names
+end
+
+--- Builds a sorted Steam Achievement Sets `groups` list from trophy `group_id`s and XML group names, or nil if flat.
+function M.build_xml_groups(achievements, group_names)
+  local used = {}
+  local has_dlc = false
+  for _, a in ipairs(achievements or {}) do
+    local gid = tonumber(a.group_id) or 0
+    used[gid] = true
+    if gid > 0 then has_dlc = true end
+  end
+  if not has_dlc then
+    for _, a in ipairs(achievements or {}) do a.group_id = nil end
+    return nil
+  end
+  local ids = {}
+  for gid in pairs(used) do ids[#ids + 1] = gid end
+  table.sort(ids)
+  local groups = {}
+  for _, gid in ipairs(ids) do
+    local gname = type(group_names) == "table" and group_names[gid] or ""
+    if gid == 0 then
+      gname = ""
+    elseif gname == "" then
+      gname = "DLC " .. tostring(gid)
+    end
+    groups[#groups + 1] = {
+      id = gid,
+      name = gname,
+      dlc_appid = 0,
+      order = gid,
+      kind = gid > 0 and "dlc" or "base",
+    }
+  end
+  return groups
+end
+
 --- Parses TROPCONF.SFM XML file into canonical schema achievements
 function M.parse_tropconf(xml_text, base_dir)
   if not xml_text or #xml_text == 0 then return nil, "empty xml" end
@@ -215,6 +275,7 @@ function M.parse_tropconf(xml_text, base_dir)
   local npcommid = xml_text:match("<npcommid>([^<]+)</npcommid>") or "NPWR_UNKNOWN"
   npcommid = npcommid:gsub("%s+", "")
 
+  local group_names = M.parse_xml_groups(xml_text)
   local achievements = {}
   local base_uri = (base_dir or ""):gsub("\\", "/")
   if #base_uri > 0 and not base_uri:match("/$") then
@@ -238,6 +299,7 @@ function M.parse_tropconf(xml_text, base_dir)
   end
   for _, trophy_block in ipairs(blocks) do
     local id = trophy_block:match('id="([^"]+)"')
+    local gid = tonumber(trophy_block:match('gid="([^"]+)"')) or 0
     local hidden = trophy_block:match('hidden="([^"]+)"') == "yes"
     local ttype = (trophy_block:match('ttype="([^"]+)"') or "B"):upper()
     local name = trophy_block:match("<name>(.-)</name>") or ("Trophy " .. tostring(id))
@@ -262,10 +324,12 @@ function M.parse_tropconf(xml_text, base_dir)
         global_pct = metrics.global_pct,
         ttype = ttype,
         hidden = hidden,
+        group_id = gid,
       })
     end
   end
 
+  local groups = M.build_xml_groups(achievements, group_names)
   local title_name = xml_text:match("<title%-name>%s*(.-)%s*</title%-name>")
   return {
     title_id = npcommid,
@@ -273,6 +337,7 @@ function M.parse_tropconf(xml_text, base_dir)
     title_name = title_name and M.xml_text(title_name) or nil,
     total = #achievements,
     achievements = achievements,
+    groups = groups,
   }
 end
 
@@ -326,6 +391,14 @@ function M.parse_set(conf_text, sfm_text, base_dir)
     for _, a in ipairs(parsed.achievements) do
       local hit = by_id[tostring(tonumber(a.id) or a.id)]
       if hit then a.name, a.description = hit.name, hit.description end
+    end
+    local sfm_groups = M.parse_xml_groups(sfm_text)
+    if type(parsed.groups) == "table" then
+      for _, g in ipairs(parsed.groups) do
+        if g.id > 0 and type(sfm_groups[g.id]) == "string" and #sfm_groups[g.id] > 0 then
+          g.name = sfm_groups[g.id]
+        end
+      end
     end
   end
   parsed.title_name = names.title_name or parsed.title_name
@@ -926,6 +999,7 @@ function M.get_or_fetch(shortcut_appid)
     total = parsed_schema.total,
     fetched_at = os.time(),
     achievements = parsed_schema.achievements,
+    groups = parsed_schema.groups,
     icon_src = parsed_schema.icon_src,
     from_trp = (type(trop) == "table" and trop.trp ~= nil) or nil,
   }

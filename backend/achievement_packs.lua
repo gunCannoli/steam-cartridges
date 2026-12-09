@@ -39,8 +39,9 @@ M.MAX_BYTES = 1024 * 1024
 M.MAX_ACHIEVEMENTS = 1000
 M.MAX_ICON_BYTES = 512 * 1024
 
-local FIELDS = { id = true, exe = true, files = true, achievements = true, icons = true, discover = true, watch = true, debug = true }
-local ACH_FIELDS = { id = true, name = true, description = true, hidden = true, rarity = true, platinum = true, ra_icon = true, when = true }
+local FIELDS = { id = true, exe = true, files = true, achievements = true, groups = true, icons = true, discover = true, watch = true, debug = true }
+local ACH_FIELDS = { id = true, name = true, description = true, hidden = true, rarity = true, platinum = true, ra_icon = true, when = true, group_id = true }
+local GROUP_FIELDS = { id = true, name = true, order = true }
 
 local io_ = ports.io
 local norm, parent = ports.norm, ports.parent
@@ -173,6 +174,39 @@ function M.check(pack)
     local why = M.check_path(pack.icons)
     if why then err("icons " .. why) end
   end
+  local valid_group_ids = nil
+  if pack.groups ~= nil then
+    if not is_list(pack.groups) or #pack.groups == 0 then
+      err("groups must be a non-empty list of { id, name, order? } objects")
+    else
+      valid_group_ids = {}
+      for i, g in ipairs(pack.groups) do
+        local at = "groups[" .. (i - 1) .. "]"
+        if type(g) ~= "table" or (is_list(g) and #g > 0) then
+          err(at .. " must be an object with id and name")
+        else
+          for k in pairs(g) do
+            if type(k) ~= "string" or not GROUP_FIELDS[k] then
+              err(at .. ": `" .. tostring(k) .. "` is not a group field (id, name, order)")
+            end
+          end
+          if type(g.id) ~= "number" or g.id < 0 or math.floor(g.id) ~= g.id then
+            err(at .. ": id must be a non-negative integer (0 = Base Game, 1+ = extra set)")
+          elseif valid_group_ids[g.id] then
+            err(at .. ": id " .. tostring(g.id) .. " is used twice")
+          else
+            valid_group_ids[g.id] = true
+          end
+          if type(g.name) ~= "string" or (g.id ~= 0 and g.name:match("^%s*$")) then
+            err(at .. ": name must be non-empty text (may be empty for id 0)")
+          end
+          if g.order ~= nil and type(g.order) ~= "number" then
+            err(at .. ": order must be a number")
+          end
+        end
+      end
+    end
+  end
   local list = pack.achievements
   if not is_list(list) or #list == 0 then
     err("achievements must list at least one achievement")
@@ -198,6 +232,15 @@ function M.check(pack)
         if a.platinum == true then plats = plats + 1 end
         if a.rarity ~= nil and (type(a.rarity) ~= "number" or a.rarity < 0 or a.rarity > 100) then err(at .. ": rarity must be a percent from 0 to 100") end
         if a.id ~= nil and type(a.id) ~= "string" and type(a.id) ~= "number" then err(at .. ": id must be text or a number") end
+        if a.group_id ~= nil then
+          if type(a.group_id) ~= "number" or a.group_id < 0 or math.floor(a.group_id) ~= a.group_id then
+            err(at .. ": group_id must be a non-negative integer")
+          elseif not valid_group_ids then
+            err(at .. ": group_id requires a top-level groups list")
+          elseif a.group_id ~= 0 and not valid_group_ids[a.group_id] then
+            err(at .. ": group_id " .. tostring(a.group_id) .. " is not listed in groups")
+          end
+        end
         if a.when ~= nil then
           if not watch_vars then
             err(at .. ": `when` requires a top-level `watch` block")
@@ -267,6 +310,7 @@ function M.compile(pack, file, text, bundled)
       id = id, name = a.name, description = a.description or "", hidden = a.hidden == true,
       global_pct = a.rarity, grade = a.platinum and "P" or nil, position = i - 1,
       ra_icon = type(a.ra_icon) == "string" and a.ra_icon or nil,
+      group_id = type(a.group_id) == "number" and a.group_id or nil,
     }
     detect[#detect + 1] = { id = id, name = a.name }
     if type(a.when) == "table" then
@@ -281,12 +325,27 @@ function M.compile(pack, file, text, bundled)
     local base = tostring(t):gsub("\\", "/"):match("([^/]+)$")
     if base and not base:find("[%*{}%%]") then names[#names + 1] = base end
   end
+  local groups = nil
+  if type(pack.groups) == "table" and #pack.groups > 0 then
+    groups = {}
+    for _, g in ipairs(pack.groups) do
+      if type(g) == "table" and type(g.id) == "number" then
+        groups[#groups + 1] = {
+          id = g.id,
+          name = tostring(g.name or ""),
+          dlc_appid = 0,
+          order = type(g.order) == "number" and g.order or g.id,
+          kind = g.id == 0 and "base" or "dlc",
+        }
+      end
+    end
+  end
   local def = {
     discover = M.discover_of(pack, names),
     id = "pack_" .. pack.id,
     name = pack.id,
     exe = exe_entries(pack),
-    game = { key = pack.id, points = 10, auto_platinum = plat or nil, trophies = trophies },
+    game = { key = pack.id, points = 10, auto_platinum = plat or nil, trophies = trophies, groups = groups },
     unlocks = {
       detect = true,
       files = function(port)

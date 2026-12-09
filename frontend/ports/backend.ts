@@ -164,6 +164,10 @@ export interface EmulatorStatusItem {
     authenticated: boolean;
     /** Why a found emulator reads "not signed in" on this OS (e.g. RetroArch's keychain is Windows-only), with what to do. */
     note?: string;
+    /** Local unlock-log setting token ("on", "off(...)", "no-config", "no-unlock-line"). */
+    log_state?: string;
+    /** Human-readable hint for live unlock logging (shown in Emulator Status). */
+    log_hint?: string;
 }
 
 export interface RetroStatusResponse {

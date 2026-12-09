@@ -109,10 +109,15 @@ local function exophase_rebuild(appid, st)
     require("plog").event("ach", string.format("game %s: Exophase link's list could not be read again (%s)", tostring(appid), tostring(why)))
     return nil, "Exophase list to read again: " .. tostring(why)
   end
-  local key, schema, made, failed = M.exophase_schema(page)
+  local native_appid = nil
+  pcall(function()
+    local m = require("steam_store_store").get_mapping(appid)
+    native_appid = m and tonumber(m.steam_appid) or nil
+  end)
+  local key, schema, made, failed = M.exophase_schema(page, native_appid)
   store.save_schema_and_sync(appid, key, schema, st.unlocks or {}, "exophase")
-  require("plog").event("ach", string.format("game %s: Exophase link's list read again from its page: awards=%d icons made=%d failed=%d",
-    tostring(appid), schema.total, made, failed))
+  require("plog").event("ach", string.format("game %s: Exophase link's list read again from its page: awards=%d groups=%d icons made=%d failed=%d",
+    tostring(appid), schema.total, schema.groups and #schema.groups or 0, made, failed))
   return schema
 end
 
@@ -555,20 +560,90 @@ function M.exophase_icons(schema)
   return made, failed
 end
 
+local function norm_group_name(s)
+  return (tostring(s or ""):lower():gsub("[^%w]+", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- Enriches Exophase group `dlc_appid` values from a Steam schema's `groups` by matching normalized names (pure).
+--- Returns the number of groups enriched with a real Steam DLC AppID.
+function M.enrich_exophase_dlc_appids(groups, steam_groups, game_title)
+  if type(groups) ~= "table" or #groups == 0 or type(steam_groups) ~= "table" or #steam_groups == 0 then return 0 end
+  local by_name = {}
+  local steam_dlcs = {}
+  for _, sg in ipairs(steam_groups) do
+    local dlc = tonumber(sg and sg.dlc_appid) or 0
+    local n = norm_group_name(sg and sg.name)
+    if dlc > 0 and n ~= "" then
+      by_name[n] = dlc
+      steam_dlcs[#steam_dlcs + 1] = { name = n, dlc = dlc }
+    end
+  end
+  if #steam_dlcs == 0 then return 0 end
+  local prefix = norm_group_name(game_title)
+  local matched = 0
+  for _, g in ipairs(groups) do
+    if type(g) == "table" and (tonumber(g.id) or 0) > 0 and (tonumber(g.dlc_appid) or 0) == 0 then
+      local gn = norm_group_name(g.name)
+      local stripped = gn
+      if prefix ~= "" and gn:sub(1, #prefix + 1) == prefix .. " " then
+        stripped = gn:sub(#prefix + 2)
+      end
+      local dlc = by_name[gn] or by_name[stripped]
+      if not dlc then
+        for _, sd in ipairs(steam_dlcs) do
+          if #sd.name >= 4 and gn:sub(-#sd.name) == sd.name then
+            dlc = sd.dlc
+            break
+          end
+        end
+      end
+      if dlc and dlc > 0 then
+        g.dlc_appid = dlc
+        matched = matched + 1
+      end
+    end
+  end
+  return matched
+end
+
 --- An Exophase page as a stored list (its icons stay on Exophase's address until written: a first batch now, the rest
 --- a batch per refresh). Returns key, schema, made, failed.
-function M.exophase_schema(page)
+function M.exophase_schema(page, native_appid)
   local key = "exo_" .. tostring(page.slug)
   local list = {}
   for _, a in ipairs(page.awards or {}) do
     list[#list + 1] = {
       id = tostring(a.id), name = tostring(a.name or a.id), description = tostring(a.description or ""),
       icon = tostring(a.icon or ""), icon_locked = "", hidden = a.hidden == true, global_pct = tonumber(a.global_pct),
+      group_id = type(a.group_id) == "number" and a.group_id or nil,
     }
+  end
+  local groups = nil
+  if type(page.groups) == "table" and #page.groups > 0 then
+    groups = {}
+    for _, g in ipairs(page.groups) do
+      if type(g) == "table" then
+        groups[#groups + 1] = {
+          id = tonumber(g.id) or 0,
+          name = tostring(g.name or ""),
+          dlc_appid = tonumber(g.dlc_appid) or 0,
+          order = tonumber(g.order) or (tonumber(g.id) or 0),
+          kind = g.kind,
+        }
+      end
+    end
+    -- Optional Steam DLC AppID enrichment when the shortcut has a Steam mapping (e.g. Old World + Exophase).
+    local nid = tonumber(native_appid) or 0
+    if nid > 0 and (tostring(page.slug or ""):match("%-steam$") or nid > 0) then
+      local steam_s = store.get_schema(nid)
+      if type(steam_s) == "table" and type(steam_s.groups) == "table" and #steam_s.groups > 0 then
+        M.enrich_exophase_dlc_appids(groups, steam_s.groups, page.title)
+      end
+    end
   end
   local schema = {
     title = tostring(page.title or page.slug), total = #list, achievements = list, platform = page.platform,
-    exophase_url = page.url, fetched_at = os.time(), icon_key = key,
+    groups = groups, exophase_url = page.url, fetched_at = os.time(), icon_key = key,
   }
   local made, failed = M.exophase_icons(schema)
   return key, schema, made, failed
@@ -636,14 +711,19 @@ function M.set_source(s_appid, source, target)
   elseif source == "exophase" then
     local page, why = (M.deps.exophase_page or require("exophase_rarity").page)(target)
     if not page then return { error = M.exophase_error(why) } end
-    local key, schema, made, failed = M.exophase_schema(page)
+    local native_appid = nil
+    pcall(function()
+      local m = require("steam_store_store").get_mapping(s_appid)
+      native_appid = m and tonumber(m.steam_appid) or nil
+    end)
+    local key, schema, made, failed = M.exophase_schema(page, native_appid)
     -- The same page linked again keeps the unlocks already found; another page starts with none.
     local prev = store.get_state(s_appid)
     local keep = prev and prev.source == "exophase" and prev.schema_appid == key and prev.unlocks or {}
     store.save_schema_and_sync(s_appid, key, schema, keep, "exophase")
     require("fresh_policy").touch(s_appid, "achievements", now_ms())
-    require("plog").event("ach", string.format("game %s: Exophase list linked by hand: awards=%d platform=%s icons made=%d failed=%d left=%s",
-      tostring(s_appid), schema.total, tostring(schema.platform), made, failed, tostring(M.exophase_icons_due(schema))))
+    require("plog").event("ach", string.format("game %s: Exophase list linked by hand: awards=%d groups=%d platform=%s icons made=%d failed=%d left=%s",
+      tostring(s_appid), schema.total, schema.groups and #schema.groups or 0, tostring(schema.platform), made, failed, tostring(M.exophase_icons_due(schema))))
     -- The player's unlocks now, so the page shows them on the Link (one profile list, cached 5 min, and one earned call).
     exo_unlocks_at[tostring(s_appid)] = nil
     local okP, unlocks = pcall(exophase_poll, s_appid, key, schema, keep)

@@ -6,6 +6,7 @@ bar's progress. This page explains where those achievements come from, and what 
 Steam Cartridges can find them.
 
 - [How a game gets its achievements](#how-a-game-gets-its-achievements)
+- [Achievement sets (groups)](#achievement-sets-groups)
 - [Store games](#store-games) (Xbox, GOG, Ubisoft Connect, EA app, Battle.net)
 - [Exophase](#exophase) (your public profile, and any game linked to its Exophase page)
 - [RetroAchievements](#retroachievements) (ROMs in emulators)
@@ -48,6 +49,22 @@ unlocks reach Steam's page, the Post-Game Summary and the activity feed without 
 
 Secret achievements (PlayStation trophies, Bloodborne's endings and bosses) stay hidden in Steam until you unlock them,
 as on a Steam game.
+
+## Achievement sets (groups)
+
+When a game has expansions, DLC trophy lists, or bonus subsets, Steam Cartridges feeds Steam's native **Achievement Sets**
+UI directly — the multi-segment progress bar in the right column, collapsible per-set sections and completion ribbons on the
+full Achievements page (Desktop and Big Picture), the In-Game Overlay, and Steam's library progress cache. Single-set games
+stay unchanged as a single Base Game list.
+
+| Source | How sets are grouped |
+| --- | --- |
+| **Exophase** | Base Game plus each DLC / add-on section on the Exophase page. For Steam-matched games linked to Exophase, matching DLCs also pick up their official Steam DLC AppID (purple DLC header and capsule art). |
+| **RetroAchievements** | Base Game plus associated Bonus / Challenge / Specialty subsets (`[Subset - …]` on the same console), with unlocks refreshed for both the base set and its subsets. |
+| **RPCS3, shadPS4 & Vita3K** | PlayStation `<group>` and trophy `gid` entries from `TROPCONF.SFM` / `TROP.XML` (with localized DLC names from `TROP.SFM`). |
+| **Built-in ports** | Bloodborne PC separates the 34 Base Game trophies from the 6 *The Old Hunters* DLC trophies. |
+| **Xbox** | Distinct `titleAssociations` when Xbox Live returns them; for single-title Xbox games with DLCs, link the game's Exophase page for full per-DLC grouping. |
+| **Achievement packs** | Optional top-level `groups` and per-achievement `group_id` fields ([Achievement-Packs.md](Achievement-Packs.md#achievement-sets-groups)). |
 
 ## Store games
 
@@ -94,7 +111,7 @@ is not on your profile yet, and has no unlocks until you play it once.
 Any game can be linked by hand to its page on exophase.com (Properties › **Cartridge** › Achievements › **Exophase**: a
 title, or the page's address). That list comes first, before every other source.
 
-- **The list** (names, descriptions, icons, real rarity) is read from the page.
+- **The list** (names, descriptions, icons, real rarity, and DLC/add-on achievement sets) is read from the page.
 - **Your unlocks** are read from your public Exophase profile when you link it (the window says how many), then when you
   open the game's page, at most every 10 minutes. The game is found on your profile by the page you linked, so link the
   page of the platform you play on (the Steam, Xbox or PlayStation page of the same game are three different pages).
@@ -150,7 +167,9 @@ shows that game's achievements with your unlocks.
 ### Unlocks when the page opens
 
 Your unlocks come from your RetroAchievements profile, so an unlock earned on another device or another emulator shows
-too. Hardcore and softcore unlocks both count. The profile is asked again at most every 30 minutes while you browse.
+too. Hardcore and softcore unlocks both count. If the game has RetroAchievements subsets (Bonus / Challenge / Specialty),
+they are grouped as additional Achievement Sets under the same game and refreshed alongside the base set. The profile is
+asked again at most every 30 minutes while you browse.
 
 ### Unlocks while you play
 
@@ -171,19 +190,19 @@ the new lines every 2 seconds, so an unlock shows within seconds. Most emulators
 A log is read from where the last check stopped, so old lines never unlock anything twice, and a game's
 achievements are matched by their RetroAchievements id, so another game's lines in the same log are ignored.
 
-**2. A few minutes later, from your profile (the fallback).** While a game with a RetroAchievements set runs, and its
-emulator's log has reported none of its unlocks this session, Steam Cartridges asks your RetroAchievements profile for new
-unlocks:
+**2. While you play, from your profile (the fallback).** When an emulator's local log is not active (such as Flycast, or
+Dolphin/PPSSPP before logging is enabled), Steam Cartridges checks your RetroAchievements profile for recent unlocks:
 
-- **every 2 minutes** with a Web API Key saved (one request), **every 5 minutes** without one (two requests);
+- **every 60 seconds** with a Web API Key saved (a lightweight recent-unlocks check), **every 3 minutes** without one (a single unlocks-only request);
 - **once more when the game closes**, even when the log was working, so nothing earned at the end is missed;
-- not at all for a game whose log is already reporting unlocks while it runs (the log is faster);
-- after a failed request it waits twice as long (up to 15 minutes), and asks at most 60 times in one session.
+- **not at all during play** when the emulator's local log is active (the log is instant and uses zero API calls);
+- after a failed request it waits twice as long (up to 15 minutes), and asks at most 120 times in one session.
 
 Nothing to set up: it uses the same account as the page. An unlock found this way keeps the time the server recorded.
 Turning RetroAchievements off as a source turns this off too.
 
-**Checking which one you get.** Each time Steam starts, the plugin log
+**Checking which one you get.** Open **Settings → Achievements → Emulators** (the status icon) to see whether each detected
+emulator's live log is active and which settings are still off. Each time Steam starts, the plugin log
 (`<your Steam folder>/millennium/config/steam-cartridges/steam-cartridges.log`) has one line per emulator your shortcuts use,
 read from the emulator's own settings and log folder:
 
@@ -320,7 +339,7 @@ emulators (order 3 in the table above).
    found. Steam Cartridges ships none of the game's art.
 
 The platinum is added once every base-game trophy is unlocked, as on a PlayStation (The Old Hunters' trophies do not
-count). Unlocks show while you play: the log is read during your session.
+count, and appear in their own *The Old Hunters* achievement set). Unlocks show while you play: the log is read during your session.
 
 Dusklight has no trophies: its 50 achievements have no grades, rarity or platinum, and no icons of their own (they show the
 game's icon). Its unlock times are when Steam Cartridges first sees them.

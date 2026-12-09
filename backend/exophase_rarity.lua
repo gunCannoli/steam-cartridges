@@ -289,15 +289,15 @@ function M.page(text)
   if M.paused() then return nil, "paused" end
   local body, why = fetch(url, false)
   if not body then return nil, why end
-  local awards = require("exophase_web").parse_awards_html(body)
+  local awards, groups = require("exophase_web").parse_awards_html(body)
   if type(awards) ~= "table" or #awards == 0 then
     logger:info(string.format("[exophase:link] page parsed to nothing (bytes=%d)", #body))
     return nil, "no awards"
   end
   local title, platform = M.page_title(body)
-  logger:info(string.format("[exophase:link] page ok awards=%d rarity=%s platform=%s", #awards,
-    tostring(awards[1].global_pct ~= nil), tostring(platform ~= nil)))
-  return { url = url, slug = slug, title = title or slug, platform = platform, awards = awards }
+  logger:info(string.format("[exophase:link] page ok awards=%d groups=%d rarity=%s platform=%s", #awards,
+    groups and #groups or 0, tostring(awards[1].global_pct ~= nil), tostring(platform ~= nil)))
+  return { url = url, slug = slug, title = title or slug, platform = platform, awards = awards, groups = groups }
 end
 
 return M

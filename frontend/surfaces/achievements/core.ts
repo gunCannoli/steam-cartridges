@@ -1,6 +1,6 @@
 import { asList } from "../../kernel/lists.ts";
-import type { AchievementSchemaRecord, AchievementSchemaItem, AchievementUnlockRecord } from "../../kernel/record";
-import type { SteamAchievementItem, SteamAppAchievements, AchievementProgress } from "../../steam/achievement-types";
+import type { AchievementGroupRecord, AchievementSchemaRecord, AchievementSchemaItem, AchievementUnlockRecord } from "../../kernel/record";
+import type { SteamAchievementGroup, SteamAchievementItem, SteamAppAchievements, AchievementProgress } from "../../steam/achievement-types";
 
 /**
  * Transforms backend schema and unlocks into Steam's native AppDetailsStore format. `iconOf` turns an item's icon
@@ -41,6 +41,7 @@ export function buildSteamAchievements(
             // A pack's `rarity` is optional, so a percentage can be missing: Steam's own components default it to 0
             // (`percentGlobalUnlocked = 0`) and its sort subtracts it, so it always gets a number (Sparks, 0.7.6-beta).
             flAchieved: typeof item.global_pct === "number" && Number.isFinite(item.global_pct) ? item.global_pct : 0,
+            ...(typeof item.group_id === "number" && Number.isFinite(item.group_id) && item.group_id !== 0 ? { nGroupId: item.group_id } : {}),
         };
 
         if (isUnlocked) {
@@ -61,6 +62,22 @@ export function buildSteamAchievements(
     // Highlights: up to 5 most recently achieved, or empty array if none unlocked
     const vecHighlight = achieved.slice(0, 5);
 
+    // asList: an empty Lua table `{}` crosses the backend as an object (guardrail 21).
+    const rawGroups = asList<AchievementGroupRecord>(schema.groups);
+    const seenGroups = new Set<number>();
+    const vecGroups: SteamAchievementGroup[] = [];
+    for (const g of rawGroups) {
+        if (!g || typeof g.id !== "number" || !Number.isFinite(g.id) || seenGroups.has(g.id)) continue;
+        seenGroups.add(g.id);
+        vecGroups.push({
+            id: g.id,
+            ...(typeof g.name === "string" ? { name: g.name } : {}),
+            dlcappid: typeof g.dlc_appid === "number" && Number.isFinite(g.dlc_appid) && g.dlc_appid > 0 ? g.dlc_appid : 0,
+            order: typeof g.order === "number" && Number.isFinite(g.order) ? g.order : g.id,
+        });
+    }
+    vecGroups.sort((a, b) => a.order - b.order || a.id - b.id);
+
     return {
         nTotal: schema.total || items.length,
         nAchieved: achieved.length,
@@ -69,6 +86,73 @@ export function buildSteamAchievements(
         vecUnachieved: unachieved,
         vecAchievedHidden: achieved.filter((a) => a.bHidden),
         vecHidden: hidden,
+        ...(vecGroups.length > 0 ? { vecGroups } : {}),
+    };
+}
+
+function summarizeGroups(a: SteamAppAchievements): {
+    groups_completed_base: number;
+    groups_total_base: number;
+    groups_completed_dlc: number;
+    groups_total_dlc: number;
+    base_game_total: number;
+} {
+    const rawGroups = asList<SteamAchievementGroup>(a.vecGroups);
+    if (rawGroups.length === 0) {
+        return {
+            groups_completed_base: a.nTotal > 0 && a.nAchieved === a.nTotal ? 1 : 0,
+            groups_total_base: a.nTotal > 0 ? 1 : 0,
+            groups_completed_dlc: 0,
+            groups_total_dlc: 0,
+            base_game_total: a.nTotal,
+        };
+    }
+    const groupDefs = new Map<number, SteamAchievementGroup>();
+    for (const g of rawGroups) {
+        if (g && typeof g.id === "number" && Number.isFinite(g.id) && !groupDefs.has(g.id)) {
+            groupDefs.set(g.id, g);
+        }
+    }
+    const seen = new Set<string>();
+    const counts = new Map<number, { total: number; achieved: number }>();
+    for (const it of [...(a.vecAchieved ?? []), ...(a.vecUnachieved ?? []), ...(a.vecHidden ?? [])]) {
+        if (!it?.strID || seen.has(it.strID)) continue;
+        seen.add(it.strID);
+        const rawGid = typeof it.nGroupId === "number" && Number.isFinite(it.nGroupId) ? it.nGroupId : BASE_GROUP;
+        const gid = groupDefs.has(rawGid) ? rawGid : BASE_GROUP;
+        let c = counts.get(gid);
+        if (!c) {
+            c = { total: 0, achieved: 0 };
+            counts.set(gid, c);
+        }
+        c.total++;
+        if (it.bAchieved) c.achieved++;
+    }
+    let groups_completed_base = 0;
+    let groups_total_base = 0;
+    let groups_completed_dlc = 0;
+    let groups_total_dlc = 0;
+    let base_game_total = 0;
+    for (const [gid, c] of counts) {
+        if (c.total === 0) continue;
+        const def = groupDefs.get(gid);
+        const isDlc = (def?.dlcappid ?? 0) > 0;
+        const completed = c.achieved === c.total;
+        if (isDlc) {
+            groups_total_dlc++;
+            if (completed) groups_completed_dlc++;
+        } else {
+            groups_total_base++;
+            if (completed) groups_completed_base++;
+            base_game_total += c.total;
+        }
+    }
+    return {
+        groups_completed_base,
+        groups_total_base,
+        groups_completed_dlc,
+        groups_total_dlc,
+        base_game_total,
     };
 }
 
@@ -92,6 +176,7 @@ export function buildAchievementProgress(
         all_unlocked: total > 0 && unlocked === total,
         cache_time: nowSeconds,
         vetted: true,
+        ...summarizeGroups(achievements),
     };
 }
 
@@ -103,13 +188,26 @@ export function progressUnchanged(prev: unknown, achievements: SteamAppAchieveme
     if (!achievements || !prev || typeof prev !== "object") return false;
     const p = prev as Partial<AchievementProgress>;
     const total = achievements.nTotal;
+    if (
+        p.unlocked !== achievements.nAchieved ||
+        p.total !== total ||
+        p.all_unlocked !== (total > 0 && achievements.nAchieved === total) ||
+        p.vetted !== true ||
+        typeof p.cache_time !== "number" ||
+        p.cache_time < lastPlayed
+    ) {
+        return false;
+    }
+    const hasGroups = asList<SteamAchievementGroup>(achievements.vecGroups).length > 0;
+    const prevHasGroupFields = p.groups_total_base !== undefined || p.groups_total_dlc !== undefined;
+    if (!hasGroups && !prevHasGroupFields) return true;
+    const g = summarizeGroups(achievements);
     return (
-        p.unlocked === achievements.nAchieved &&
-        p.total === total &&
-        p.all_unlocked === (total > 0 && achievements.nAchieved === total) &&
-        p.vetted === true &&
-        typeof p.cache_time === "number" &&
-        p.cache_time >= lastPlayed
+        p.groups_completed_base === g.groups_completed_base &&
+        p.groups_total_base === g.groups_total_base &&
+        p.groups_completed_dlc === g.groups_completed_dlc &&
+        p.groups_total_dlc === g.groups_total_dlc &&
+        p.base_game_total === g.base_game_total
     );
 }
 
@@ -229,36 +327,139 @@ export function buildAchievementQueries(
     all.sort((x, y) => (x.strID < y.strID ? -1 : x.strID > y.strID ? 1 : 0));
     const percentages: Record<number, number> = {};
     const user: AchievementQueries["user"]["achievements"] = {};
-    let unlocked = 0;
-    let lastUnlock = 0;
-    const items = all.map((it, i) => {
-        const k = i + 1;
-        if (typeof it.flAchieved === "number") percentages[k] = it.flAchieved;
-        user[k] = { internal_key: k, unlocked: !!it.bAchieved, unlock_time: it.bAchieved ? it.rtUnlocked ?? 0 : 0 };
-        if (it.bAchieved) {
-            unlocked++;
-            lastUnlock = Math.max(lastUnlock, it.rtUnlocked ?? 0);
+    const rawGroups = asList<SteamAchievementGroup>(a.vecGroups);
+    const groupDefs = new Map<number, SteamAchievementGroup>();
+    for (const g of rawGroups) {
+        if (g && typeof g.id === "number" && Number.isFinite(g.id) && !groupDefs.has(g.id)) {
+            groupDefs.set(g.id, g);
         }
+    }
+
+    if (groupDefs.size === 0 || all.length === 0) {
+        let unlocked = 0;
+        let lastUnlock = 0;
+        const items = all.map((it, i) => {
+            const k = i + 1;
+            if (typeof it.flAchieved === "number") percentages[k] = it.flAchieved;
+            user[k] = { internal_key: k, unlocked: !!it.bAchieved, unlock_time: it.bAchieved ? it.rtUnlocked ?? 0 : 0 };
+            if (it.bAchieved) {
+                unlocked++;
+                lastUnlock = Math.max(lastUnlock, it.rtUnlocked ?? 0);
+            }
+            return {
+                internal_key: k,
+                api_name: it.strID,
+                name: it.strName ?? "",
+                description: it.strDescription ?? "",
+                hidden: !!it.bHidden,
+                archived: false,
+                icon_achieved: it.strImage || undefined,
+                icon_unachieved: it.strImage || undefined,
+                groupid: BASE_GROUP,
+            };
+        });
+        const completed = items.length > 0 && unlocked === items.length;
         return {
-            internal_key: k,
-            api_name: it.strID,
-            name: it.strName ?? "",
-            description: it.strDescription ?? "",
-            hidden: !!it.bHidden,
-            archived: false,
-            icon_achieved: it.strImage || undefined,
-            icon_unachieved: it.strImage || undefined,
-            groupid: BASE_GROUP,
+            schema: {
+                appid,
+                language,
+                groups: items.length
+                    ? [{ id: BASE_GROUP, archived: false, developeronly: false, ispublic: true, dlcappid: 0, order: -1, achievements: items }]
+                    : [],
+                schema_hash: 0,
+                schema_version: 0,
+            },
+            percentages: { percentages },
+            user: {
+                appid,
+                steamid,
+                achievements: user,
+                groups: {
+                    [BASE_GROUP]: {
+                        groupid: BASE_GROUP,
+                        is_achievable: items.length > 0,
+                        completed_achievements: unlocked,
+                        is_completed: completed,
+                        time_completed: completed ? lastUnlock || undefined : undefined,
+                    },
+                },
+                schema_hash: 0,
+            },
         };
-    });
-    const completed = items.length > 0 && unlocked === items.length;
+    }
+
+    const buckets = new Map<number, SteamAchievementItem[]>();
+    for (const it of all) {
+        const rawGid = typeof it.nGroupId === "number" && Number.isFinite(it.nGroupId) ? it.nGroupId : BASE_GROUP;
+        const gid = groupDefs.has(rawGid) ? rawGid : BASE_GROUP;
+        let bucket = buckets.get(gid);
+        if (!bucket) {
+            bucket = [];
+            buckets.set(gid, bucket);
+        }
+        bucket.push(it);
+    }
+    if (buckets.has(BASE_GROUP) && !groupDefs.has(BASE_GROUP)) {
+        groupDefs.set(BASE_GROUP, { id: BASE_GROUP, dlcappid: 0, order: -1 });
+    }
+
+    const activeGroups = [...groupDefs.values()]
+        .filter((g) => (buckets.get(g.id)?.length ?? 0) > 0)
+        .sort((x, y) => x.order - y.order || x.id - y.id);
+
+    const schemaGroups: AchievementQueries["schema"]["groups"] = [];
+    const userGroups: AchievementQueries["user"]["groups"] = {};
+    let nextKey = 1;
+
+    for (const g of activeGroups) {
+        const bucket = buckets.get(g.id)!;
+        let groupUnlocked = 0;
+        let groupLastUnlock = 0;
+        const groupItems = bucket.map((it) => {
+            const k = nextKey++;
+            if (typeof it.flAchieved === "number") percentages[k] = it.flAchieved;
+            user[k] = { internal_key: k, unlocked: !!it.bAchieved, unlock_time: it.bAchieved ? it.rtUnlocked ?? 0 : 0 };
+            if (it.bAchieved) {
+                groupUnlocked++;
+                groupLastUnlock = Math.max(groupLastUnlock, it.rtUnlocked ?? 0);
+            }
+            return {
+                internal_key: k,
+                api_name: it.strID,
+                name: it.strName ?? "",
+                description: it.strDescription ?? "",
+                hidden: !!it.bHidden,
+                archived: false,
+                icon_achieved: it.strImage || undefined,
+                icon_unachieved: it.strImage || undefined,
+                groupid: g.id,
+            };
+        });
+        const groupCompleted = groupItems.length > 0 && groupUnlocked === groupItems.length;
+        schemaGroups.push({
+            id: g.id,
+            ...(g.id !== BASE_GROUP ? { name: g.name ?? "" } : {}),
+            archived: false,
+            developeronly: false,
+            ispublic: true,
+            dlcappid: g.dlcappid,
+            order: g.order,
+            achievements: groupItems,
+        });
+        userGroups[g.id] = {
+            groupid: g.id,
+            is_achievable: true,
+            completed_achievements: groupUnlocked,
+            is_completed: groupCompleted,
+            time_completed: groupCompleted ? groupLastUnlock || undefined : undefined,
+        };
+    }
+
     return {
         schema: {
             appid,
             language,
-            groups: items.length
-                ? [{ id: BASE_GROUP, archived: false, developeronly: false, ispublic: true, dlcappid: 0, order: -1, achievements: items }]
-                : [],
+            groups: schemaGroups,
             schema_hash: 0,
             schema_version: 0,
         },
@@ -267,16 +468,29 @@ export function buildAchievementQueries(
             appid,
             steamid,
             achievements: user,
-            groups: {
-                [BASE_GROUP]: {
-                    groupid: BASE_GROUP,
-                    is_achievable: items.length > 0,
-                    completed_achievements: unlocked,
-                    is_completed: completed,
-                    time_completed: completed ? lastUnlock || undefined : undefined,
-                },
-            },
+            groups: userGroups,
             schema_hash: 0,
         },
     };
+}
+
+
+/**
+ * Read-only view over Steam's `AppDetails` object that surfaces our `local` achievements on `.achievements`
+ * without creating `details` when null (guardrail 8) or mutating MobX state during an observer read.
+ * Used by `AppDetailsStore.GetAppDetails` so Big Picture and Desktop overlay consumers (`useAppDetails`)
+ * see `details.achievements.nTotal > 0` even after Steam's `AppDetailsChanged` resets `details`.
+ */
+export function withLocalAchievements<T extends object>(
+    details: T | null | undefined,
+    local: SteamAppAchievements | undefined,
+): T | null | undefined {
+    if (!details || !local) return details;
+    if ((details as { achievements?: unknown }).achievements === local) return details;
+    return new Proxy(details, {
+        get(target, prop, receiver) {
+            if (prop === "achievements") return local;
+            return Reflect.get(target, prop, receiver);
+        },
+    });
 }

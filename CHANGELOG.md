@@ -7,6 +7,47 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.5-beta] - 2026-12-09
+
+### Added
+
+- **Native Steam Achievement Sets (groups) for non-Steam games.** Games with expansions, DLC trophy lists, or bonus subsets now
+  render Steam's native multi-set UI automatically (multi-segment progress bar, collapsible Base Game / DLC / Bonus set headers,
+  completion ribbons, and per-set counts in Desktop, Big Picture, and the In-Game Overlay):
+  - **Exophase:** parses `<h3 class="dlc-add-on">` sections into Achievement Sets and enriches Steam-matched games with official
+    Steam DLC AppIDs (purple DLC headers and capsule art).
+  - **RetroAchievements:** automatically groups associated Bonus / Challenge / Specialty subsets (`[Subset - …]`) alongside the
+    Base Game set and refreshes unlocks for both.
+  - **RPCS3, shadPS4 & Vita3K:** reads PlayStation `<group>` and trophy `gid` attributes from `TROPCONF.SFM` / `TROP.XML` (with
+    localized DLC names from `TROP.SFM`).
+  - **Bloodborne PC (built-in port):** splits Base Game (34 trophies) and *The Old Hunters* (6 trophies).
+  - **Xbox:** groups achievements when Xbox Live returns distinct `titleAssociations`.
+  - **Achievement packs:** supports optional top-level `groups` (`[{ id, name, order? }]`) and per-achievement `group_id` fields
+    (documented in `Achievement-Packs.md` and `Achievements.md`).
+- **Live-log setup hints in Settings → Achievements → Emulators.** The Emulator Status popup now shows whether each detected
+  emulator (RetroArch, Dolphin, PPSSPP, Flycast) has live unlock logging active and, when off, names the exact emulator settings
+  to turn on.
+
+### Changed
+
+- **Faster, lighter RetroAchievements live unlock checks while playing.**
+  - When an emulator's local log is not active (such as Flycast, or Dolphin/PPSSPP before logging is enabled), live checks now
+    use RetroAchievements' lightweight `API_GetUserRecentAchievements` endpoint (2 bytes when idle instead of re-fetching the
+    entire 30–50 KB game schema) every **60 seconds** with a Web API key (down from 120 s), or a single unlocks-only
+    `dorequest.php?r=unlocks` call every **3 minutes** without one (down from 5 min).
+  - When an emulator's local log *is* active (RetroArch, or Dolphin/PPSSPP with logging on), periodic web polling is skipped
+    during play and only runs once at quit as a safety check.
+  - Exiting a game no longer fires a duplicate RetroAchievements request right after the observer's final quit check.
+
+### Fixed
+
+- **Achievements and Game Overview now appear in the Steam In-Game Overlay (Desktop and Big Picture).** Both overlays now show
+  Steam's native Achievements panel (including Pin-to-Overlay in Desktop mode) for non-Steam games that have achievements,
+  and stay hidden for games without any. Desktop Overlay also shows Steam's native Game Overview window (tracked Playtime,
+  Your Screenshots, and recent Your Achievements).
+- **Portable PPSSPP config and log discovery on Windows.** Now reads `installed.txt` (custom `memstick` paths) and also checks
+  `%APPDATA%\PPSSPP`, OneDrive-redirected `Documents`, and `<exe_dir>\PSP\SYSTEM` for `ppsspp.ini` and `DUMP\log.txt`.
+
 ## [0.8.3-beta] - 2026-12-08
 
 ### Added
@@ -36,6 +77,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   game to its Exophase page, and what to do for a PC game Steam also sells.
 
 ## [0.8.2-beta] - 2026-12-08
+
+Tagged but never published as a release; these changes reached users in 0.8.3-beta.
 
 ### Fixed
 

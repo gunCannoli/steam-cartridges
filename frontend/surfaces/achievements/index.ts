@@ -31,7 +31,7 @@ export function createAchievementsSurface(d: SurfaceDeps & { log?: (message: str
             "AchievementsFullStore.m_mapMyAchievements",
             "AchievementsFullStore.m_mapGlobalAchievements",
             "appAchievementProgressCache.m_achievementProgress",
-            "AppDetailsStore.AppDetailsChanged(achievements)",
+            "AppDetailsStore.GetAppDetails",
             "AppDetailsStore.appData.details.achievements",
             "urlStore.BuildCachedAchievementIconURL",
         ],

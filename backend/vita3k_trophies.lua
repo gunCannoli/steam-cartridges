@@ -420,6 +420,7 @@ function M.get_or_fetch(shortcut_appid)
     total = parsed.total,
     fetched_at = os.time(),
     achievements = parsed.achievements,
+    groups = parsed.groups,
   }
   -- Rebuilt at every call: the stored set's converted icons and provider rarity are kept, the rest converted within
   -- emu_icons' budget (Steam refuses file:///).
