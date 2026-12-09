@@ -1,19 +1,20 @@
 # Achievements in Steam Cartridges
 
 Steam Cartridges shows achievements for non-Steam games in Steam's own places: the achievements section of the game's
-page, the full achievements view (desktop and Big Picture), the unlock toasts, the Post-Game Summary and the play bar's
-progress. This page explains where those achievements come from, and what a game in your library needs so that
-Steam Cartridges can link it to a source.
+page, the full achievements view (desktop and Big Picture), the unlock notifications, the Post-Game Summary and the play
+bar's progress. This page explains where those achievements come from, and what a game in your library needs so that
+Steam Cartridges can find them.
 
 - [How a game gets its achievements](#how-a-game-gets-its-achievements)
+- [Store games](#store-games) (Xbox, GOG, Ubisoft Connect, EA app, Battle.net)
+- [Exophase](#exophase) (your public profile, and any game linked to its Exophase page)
 - [RetroAchievements](#retroachievements) (ROMs in emulators)
-- [Steam](#steam) (a non-Steam copy of a game Steam sells)
-- [Native PC ports](#native-pc-ports) (Bloodborne PC, Dusklight)
 - [RPCS3](#rpcs3-playstation-3) (PlayStation 3)
 - [shadPS4](#shadps4-playstation-4) (PlayStation 4)
 - [Vita3K](#vita3k-playstation-vita) (PlayStation Vita)
 - [Xenia](#xenia-xbox-360) (Xbox 360)
-- [Achievement packs](#achievement-packs) (any other game that keeps its own achievement file)
+- [Achievement packs](#achievement-packs) (PC ports such as Bloodborne PC and Dusklight, and any game that keeps its own achievement file)
+- [PC games that Steam also sells](#pc-games-that-steam-also-sells)
 - [Linking a game by hand](#linking-a-game-by-hand)
 - [Troubleshooting](#troubleshooting)
 
@@ -23,27 +24,86 @@ Steam Cartridges reads the non-Steam game's shortcut (its **Target** and **Launc
 asks the sources below in this order. The first source that applies to the game answers; a game no source applies to
 simply has no achievements section, and nothing is requested for it.
 
-| Order | Source | Games | The list comes from | Your unlocks come from | Unlocks while you play |
+| Order | Source | Games | The list comes from | Your unlocks come from | When unlocks reach Steam |
 | --- | --- | --- | --- | --- | --- |
-| 1 | [Steam](#steam) | a PC game Steam also sells | Steam's public store pages | nowhere: the list shows all locked | no |
-| 2 | [Native PC ports](#native-pc-ports) | Bloodborne PC, Dusklight | built into the plugin | the port's trophy log | yes |
-| 3 | [RPCS3](#rpcs3-playstation-3) | PlayStation 3 | the game's `TROPHY.TRP` | RPCS3's `TROPUSR.DAT` | yes |
-| 4 | [shadPS4](#shadps4-playstation-4) | PlayStation 4 | shadPS4's trophy XML | shadPS4's trophy saves | yes |
-| 5 | [Vita3K](#vita3k-playstation-vita) | PlayStation Vita | Vita3K's copy of the game's trophy data | Vita3K's progress file | when the page opens |
-| 6 | [Xenia](#xenia-xbox-360) | Xbox 360 | the game's Xenia profile (`.gpd`) | the same file | when the page opens |
-| 7 | [RetroAchievements](#retroachievements) | ROMs in an emulator | retroachievements.org, found by the ROM's hash | your RetroAchievements profile, and the emulator's log | yes ([how](#unlocks-while-you-play)) |
-| 8 | [Achievement packs](#achievement-packs) | any other game that writes its own achievement file | your pack file | the file the pack names | yes |
+| 1 | [Exophase link](#linking-a-game-to-its-exophase-page) | any game you linked to its exophase.com page | that Exophase page | your public Exophase profile (Xbox Live for an Xbox page, when signed in) | when you link it, then when the page opens (at most every 10 min) |
+| 2 | [Store games](#store-games) | Xbox, GOG, Ubisoft Connect, EA app and Battle.net games | the store with your sign-in, else your Exophase profile | the same place | at Steam start and when the game closes; every 3 min while you play when they come from Exophase ([details](#when-unlocks-arrive)) |
+| 3 | [Built-in ports](#ported-games-the-plugin-knows) | Bloodborne PC, Dusklight | built into the plugin | the port's own trophy file | while you play |
+| 4 | [RPCS3](#rpcs3-playstation-3) | PlayStation 3 | the game's `TROPHY.TRP` | RPCS3's `TROPUSR.DAT` | while you play |
+| 5 | [shadPS4](#shadps4-playstation-4) | PlayStation 4 | shadPS4's trophy XML | shadPS4's trophy saves | while you play |
+| 6 | [Vita3K](#vita3k-playstation-vita) | PlayStation Vita | Vita3K's copy of the game's trophy data | Vita3K's progress file | when the page opens |
+| 7 | [Xenia](#xenia-xbox-360) | Xbox 360 | the game's Xenia profile (`.gpd`) | the same file | when the page opens |
+| 8 | [RetroAchievements](#retroachievements) | ROMs in an emulator | retroachievements.org, found by the ROM's hash | your RetroAchievements profile, and the emulator's log | while you play ([how](#unlocks-while-you-play)) |
+| 9 | [Achievement packs](#achievement-packs) | any other game that writes its own achievement file | your pack file | the file the pack names | while you play |
 
-What each source needs from the shortcut and your setup is in its own section below.
+What each source needs from the shortcut and your setup is in its own section below. A PC game that Steam also sells gets
+no list from Steam: [see why](#pc-games-that-steam-also-sells).
 
 **Every game needs a Yes in Library Setup's Games step first** (Settings › Library Setup). A game added after you ran
 it gets no achievements, from any source, until you run Library Setup again and confirm it.
 
-Unlocks reach Steam two ways: when you open the game's page (what the source has now), and **while you play**, when
-Steam Cartridges watches the source's files or the emulator's log and shows Steam's own unlock toast.
+"While you play" means Steam Cartridges watches the source's files or the emulator's log during your session and shows
+Steam's own unlock notification. Store games are different: the store's own overlay already tells you in game, so their
+unlocks reach Steam's page, the Post-Game Summary and the activity feed without a second notification.
 
 Secret achievements (PlayStation trophies, Bloodborne's endings and bosses) stay hidden in Steam until you unlock them,
 as on a Steam game.
+
+## Store games
+
+For games installed by a store's launcher: the shortcuts Steam Cartridges adds for them (Settings › Game sources ›
+**Add source**), and your own shortcuts once linked to the store game (Properties › **Cartridge** › Game data source).
+Epic Games Store games are left to the `steam-epic-games` plugin.
+
+| Store | With your sign-in (Settings › Achievements › Add source) | Without it |
+| --- | --- | --- |
+| Xbox (PC Game Pass and Microsoft Store) | the list, icons, rarity and your unlocks from Xbox Live | your Exophase profile |
+| GOG | the list, icons, rarity and your unlocks from GOG | your Exophase profile, else the unlocks GOG Galaxy keeps on this PC (ids only; names when the game is matched to Steam) |
+| Ubisoft Connect | the list and your unlocks from Ubisoft | your Exophase profile |
+| EA app | no sign-in exists | your Exophase profile |
+| Battle.net | no sign-in exists | your Exophase profile |
+
+### When unlocks arrive
+
+- **From the store itself** (Xbox, GOG, Ubisoft with a sign-in): at every Steam start and when the game closes. An Xbox
+  game is asked again 20 seconds after it closes (the store can sync late), and when you open its page if the last check
+  is over 15 minutes old.
+- **From Exophase**: at every Steam start, **every 3 minutes while the game runs**, when it closes and once more 2 minutes
+  later (Exophase picks up your unlocks from the store a little late), and when you open its page if the last check is over
+  15 minutes old. The in-game check stops after three failures in a row, until the next launch.
+
+Turn on **Mute Steam notifications while playing** (Settings › Third-Party Stores) to keep Steam's own pop-ups quiet during
+a store game.
+
+## Exophase
+
+[Exophase](https://www.exophase.com) gathers your achievements from Xbox, PlayStation, Steam, GOG, Ubisoft, EA,
+Battle.net and others on one public profile. Steam Cartridges reads that **public** profile: no password, no sign-in.
+
+### Connecting your profile
+
+1. On exophase.com, link the accounts you play on (Xbox, GOG, EA, Battle.net, ...) and make your profile public.
+2. In Steam Cartridges: Settings › Achievements › **Exophase**, enter your Exophase username (or profile address).
+
+From then on, store games without a sign-in take their achievements from it ([above](#store-games)). A store game is
+matched to a game on your profile by its title, on the platform the store belongs to: a game you have never played there
+is not on your profile yet, and has no unlocks until you play it once.
+
+### Linking a game to its Exophase page
+
+Any game can be linked by hand to its page on exophase.com (Properties › **Cartridge** › Achievements › **Exophase**: a
+title, or the page's address). That list comes first, before every other source.
+
+- **The list** (names, descriptions, icons, real rarity) is read from the page.
+- **Your unlocks** are read from your public Exophase profile when you link it (the window says how many), then when you
+  open the game's page, at most every 10 minutes. The game is found on your profile by the page you linked, so link the
+  page of the platform you play on (the Steam, Xbox or PlayStation page of the same game are three different pages).
+- **An Xbox page you have not synced to Exophase yet** takes your unlocks from Xbox Live by achievement name, if you are
+  signed in to Xbox.
+- A page for a platform your profile has no account on gives the list with every achievement locked; the log says so
+  (`platform-not-on-profile`).
+
+Unlocks only ever get added: a later answer that misses one never takes it back.
 
 ## RetroAchievements
 
@@ -133,68 +193,6 @@ Turning RetroAchievements off as a source turns this off too.
 
 `emulator-log=off(...)` names the settings still to turn on for real-time unlocks; `on` means the log is set up.
 
-## Steam
-
-For a non-Steam copy of a game that Steam also sells (a DRM-free copy, a copy from another store). The game uses the
-Steam game's own achievement list, icons and global rarity, read from Steam's public pages.
-
-### What you need
-
-1. **A PC game.** With Auto Mode (on by default), every shortcut that does not run an emulator is matched to a Steam
-   game. A routing rule can include or exclude games from the **Steam Store Mirror** service.
-2. **A match to the right Steam game.** The shortcut's title is matched against the games Steam already knows about,
-   then against Steam's store search; near matches are suggestions you accept. You can also link it by hand
-   ([below](#linking-a-game-by-hand)).
-
-Emulators and native PC ports are never matched to a Steam game automatically: their shortcut's title is a ROM or a
-console game, not a Steam product.
-
-### Unlocks
-
-The Steam source gives the **list**: names, descriptions, icons and global rarity. It does not read your Steam account
-(you do not own the game on Steam), so the game shows its full list, all locked.
-
-## Native PC ports
-
-PC ports of console games that record trophies in their own file. The trophy list (names, descriptions, grades,
-secret trophies and PlayStation rarity) is built in; the unlocks come from the port's own trophy log.
-
-### Supported ports
-
-| Game | Port | The shortcut runs | Unlocks are read from |
-| --- | --- | --- | --- |
-| Bloodborne (CUSA03173) | [BloodBorneButPc](https://github.com/Awakenchan/BloodBorneButPc) | `Bloodborne.exe` or `Bloodborne Launcher.exe` | `user\trophies.log` |
-| Bloodborne (CUSA03173) | [bloodborne_pc](https://github.com/pyL1nx/bloodborne_pc) | `Bloodborne.exe` or `Play Bloodborne.exe` | `user\trophies.log` |
-| Bloodborne (CUSA00900) | [bbhost](https://github.com/droogie/bbhost) | `bbhost.exe` (or `bbhost` on Linux) | `%LOCALAPPDATA%\bbhost\data\trophies.txt`, `data\trophies.txt`, or `paths.data` in `bbhost.toml` |
-| The Legend of Zelda: Twilight Princess | [Dusklight](https://github.com/TwilitRealm/dusklight) | `Dusklight.exe` | `%APPDATA%\TwilitRealm\Dusklight\achievements.json`, or `data` beside the exe |
-
-### What you need
-
-1. **The port installed as it ships.** The shortcut's Target must be one of the port's programs above, in the port's own
-   folder (Steam Cartridges recognises the port by its engine files next to it).
-2. **The port's own trophy log.** Its launcher keeps it in the saves folder: `user` in the port's folder, or the saves
-   folder you chose in the launcher. Each player profile has its own log, and the launcher's current profile is used.
-3. **For trophy icons, your game dump.** The icons are read from your own dump
-   (`sce_sys\trophy\trophy00.trp`, in the game folder you chose in the port's launcher) and shrunk to Steam's
-   achievement icon size, once. Without the dump, trophies show without icons, and the icons appear once the dump is
-   found. Steam Cartridges ships none of the game's art.
-
-The platinum is added once every base-game trophy is unlocked, as on a PlayStation (The Old Hunters' trophies do not
-count). Unlocks show while you play: the log is read during your session.
-
-Dusklight has no trophies: its 50 achievements have no grades, rarity or platinum, and no icons of their own (they show the
-game's icon). Its unlock times are when Steam Cartridges first sees them.
-
-Any other port, or an updated list for these, is an [achievement pack](#achievement-packs): no plugin update needed.
-
-## Achievement packs
-
-A pack is a short JSON file you put in `<Steam>\millennium\config\steam-cartridges\packs\`: the program the shortcut
-starts, where the game writes its achievements, and the list. Steam Cartridges reads the game's file by itself, whatever its
-layout. Packs are used only when no other source gives the game achievements, except that a pack as complete as a
-built-in port (Bloodborne, Dusklight) replaces it. Some packs come with the plugin, ready to use (Dusklight, Bloodborne:
-[backend/packs](backend/packs)). How to write one: [Achievement-Packs.md](Achievement-Packs.md).
-
 ## RPCS3 (PlayStation 3)
 
 For PS3 games in [RPCS3](https://rpcs3.net). The trophy list comes from the game's own trophy data, the unlocks from
@@ -220,9 +218,8 @@ a real installation; please report what you see.
 
 **Icons and rarity (every emulator source: RPCS3, shadPS4, Vita3K, Xenia).** Icons are read from the emulator's or the
 game's files and shrunk for Steam (a long list fills in over a few visits to the game's page). The emulators keep no
-rarity, so a list shows an estimate by grade (Platinum 5 %, Gold 15 %, Silver 30 %, Bronze 60 %). With **Steam
-Cartridges: Third Party** installed, the real figures come from Exophase's public pages (setting "Trophy rarity for
-emulator games", no account). When Exophase is unreachable, the estimates stay and nothing else changes.
+rarity, so a list shows an estimate by grade (Platinum 5 %, Gold 15 %, Silver 30 %, Bronze 60 %). The real figures come
+from Exophase's public pages (Settings › Achievements › **Trophy rarity from Exophase**, no account needed). When Exophase is unreachable, the estimates stay and nothing else changes.
 
 ## shadPS4 (PlayStation 4)
 
@@ -274,30 +271,97 @@ game's profile file, which Xenia writes when the game runs; no sign-in, nothing 
 Rarity is a tier by gamerscore (Xenia has no global statistics). Like Vita3K this is built from the file format and not yet
 tested on a real installation; please report what you see.
 
+## Achievement packs
+
+A pack tells Steam Cartridges where a game writes its achievements and what they are. It is how PC ports of console
+games, and any other game that keeps its own achievement file, get achievements in Steam, with unlocks shown while you
+play. Some come with the plugin; you can write your own.
+
+### Ported games the plugin knows
+
+PC ports of console games that record trophies in their own file. The trophy list (names, descriptions, grades, secret
+trophies and PlayStation rarity) is built in; the unlocks come from the port's own trophy log. These are asked before the
+emulators (order 3 in the table above).
+
+| Game | Port | The shortcut runs | Unlocks are read from |
+| --- | --- | --- | --- |
+| Bloodborne (CUSA03173) | [BloodBorneButPc](https://github.com/Awakenchan/BloodBorneButPc) | `Bloodborne.exe` or `Bloodborne Launcher.exe` | `user\trophies.log` |
+| Bloodborne (CUSA03173) | [bloodborne_pc](https://github.com/pyL1nx/bloodborne_pc) | `Bloodborne.exe` or `Play Bloodborne.exe` | `user\trophies.log` |
+| Bloodborne (CUSA00900) | [bbhost](https://github.com/droogie/bbhost) | `bbhost.exe` (or `bbhost` on Linux) | `%LOCALAPPDATA%\bbhost\data\trophies.txt`, `data\trophies.txt`, or `paths.data` in `bbhost.toml` |
+| The Legend of Zelda: Twilight Princess | [Dusklight](https://github.com/TwilitRealm/dusklight) | `Dusklight.exe` | `%APPDATA%\TwilitRealm\Dusklight\achievements.json`, or `data` beside the exe |
+
+#### What a port needs
+
+1. **The port installed as it ships.** The shortcut's Target must be one of the port's programs above, in the port's own
+   folder (Steam Cartridges recognises the port by its engine files next to it).
+2. **The port's own trophy log.** Its launcher keeps it in the saves folder: `user` in the port's folder, or the saves
+   folder you chose in the launcher. Each player profile has its own log, and the launcher's current profile is used.
+3. **For trophy icons, your game dump.** The icons are read from your own dump
+   (`sce_sys\trophy\trophy00.trp`, in the game folder you chose in the port's launcher) and shrunk to Steam's
+   achievement icon size, once. Without the dump, trophies show without icons, and the icons appear once the dump is
+   found. Steam Cartridges ships none of the game's art.
+
+The platinum is added once every base-game trophy is unlocked, as on a PlayStation (The Old Hunters' trophies do not
+count). Unlocks show while you play: the log is read during your session.
+
+Dusklight has no trophies: its 50 achievements have no grades, rarity or platinum, and no icons of their own (they show the
+game's icon). Its unlock times are when Steam Cartridges first sees them.
+
+### Your own packs
+
+A pack is a short JSON file you put in `<Steam>\millennium\config\steam-cartridges\packs\`: the program the shortcut
+starts, where the game writes its achievements, and the list. Steam Cartridges reads the game's file by itself, whatever
+its layout. Your packs are asked last (order 9), when no other source gives the game achievements, except that a pack as
+complete as a built-in port replaces it. Packs for Dusklight and Bloodborne come with the plugin, ready to use and to copy
+([backend/packs](backend/packs)). Any other port, or an updated list for one of these, is a pack: no plugin update needed.
+How to write one: [Achievement-Packs.md](Achievement-Packs.md).
+
+## PC games that Steam also sells
+
+A non-Steam copy of a game Steam sells (a DRM-free copy, a copy from another store) is matched to the Steam game for its
+Game Info and artwork, but **not for its achievements**. Steam's achievement list for a game you do not own on Steam can
+never be unlocked, so Steam Cartridges does not show it.
+
+To give such a game achievements:
+
+- **A store game** (Xbox, GOG, Ubisoft, EA, Battle.net) gets them from that store or your Exophase profile
+  ([Store games](#store-games)).
+- **Any other copy:** link it to its Exophase page ([above](#linking-a-game-to-its-exophase-page)). Pick the page of the
+  platform where you earn the achievements; it shows your unlocks when that game is on your public Exophase profile.
+- **A game that writes its own achievement file:** an [achievement pack](#achievement-packs).
+- Otherwise, mark it as having **No achievements** so it is not looked up again.
+
 ## Linking a game by hand
 
-Steam Cartridges settings → **Library Analytics → Manual Edit** opens every game full screen. Turn on **Only games
-with issues** (or use **Fix issues**) to see the games missing something; what they miss is tinted red. For a game you
-can:
+Open the game's **Properties › Cartridge**, or Steam Cartridges settings → **Library Analytics → Manual Edit** (every game
+full screen; **Only games with issues** shows the ones missing something, tinted red). The Achievements card links the
+game's achievements to:
 
-- **Link RetroAchievements:** paste the game's RetroAchievements URL (`https://retroachievements.org/game/1234`) or its
-  id. Use this when the automatic match picked the wrong game.
-- **Steam link:** search Steam and link the same game, for its achievement list.
-- **No achievements:** the game has none; turn achievement detection off for it. **Retry achievement detection** turns
-  it back on.
-- **Fetch now:** look the game up again now.
-- **Ignore issues:** take the game off the issues list without changing anything.
+- **RetroAchievements:** the game's address (`https://retroachievements.org/game/1234`) or its id, when the automatic match
+  picked the wrong game or the ROM cannot be hashed.
+- **Exophase:** a title or an exophase.com page ([details](#linking-a-game-to-its-exophase-page)).
+- **Achievement pack:** one of the packs you have, for a game the pack does not recognise by itself.
+- **No achievements:** the game has none; detection stays off for it. **Retry achievement detection** turns it back on.
+
+A store game is linked from the **Game data source** card instead: pick the store, then the game. Its Game Info and
+achievements arrive a moment later. **Unlink** on either card undoes the link.
 
 ## Troubleshooting
 
 - **No achievements section at all:** no source applies to the shortcut. Check the source's *What you need* above
-  (most often: the ROM path is missing from the shortcut's command, or the file was moved).
-- **A game that was not found is not looked up again for a day.** Use **Fetch now** in Manual Edit to look it
-  up now (after fixing the shortcut, for example). An update of Steam Cartridges that adds a source looks again by itself.
+  (most often: the ROM path is missing from the shortcut's command, or the file was moved). A PC game Steam also sells needs
+  a link ([see above](#pc-games-that-steam-also-sells)).
+- **A game that was not found is not looked up again for a day.** Use **Fetch now** in Manual Edit to look it up now
+  (after fixing the shortcut, for example). An update of Steam Cartridges that adds a source looks again by itself.
 - **RetroAchievements shows nothing:** check that you are signed in (an emulator's login, or the Web API Key in
   Achievements → Add source), and that RetroAchievements supports your ROM's version (its game page lists the supported
   hashes).
 - **RetroAchievements unlocks appear a few minutes late, or only when the game closes:** that is the profile check (see
   [Unlocks while you play](#unlocks-while-you-play)). For unlocks the moment they happen, turn on the emulator's log (the
   table there says which settings); the log line `emulator-log=off(...)` names what is missing.
-- Report anything else in an [issue](../../issues), with the Steam log lines around it.
+- **A store or Exophase game shows its list but nothing unlocked:** check that your Exophase profile is public and has
+  that platform's account linked, and that Exophase shows the game on your profile (play it once after linking the
+  account). With a store sign-in, check that its account still reads **Synced** (**Expired** means sign in again).
+- **An Exophase link shows the wrong list:** link the page of the platform you play on; Unlink and link again to change it.
+- Report anything else in an [issue](../../issues), with the whole log
+  (`<your Steam folder>/millennium/config/steam-cartridges/steam-cartridges.log`).

@@ -42,7 +42,7 @@ Add the ones you want in Settings › Steam Cartridges › **Add source**.
 
 | Source | What it adds | What you need |
 | --- | --- | --- |
-| Steam Store Mirror | For a PC game that is also on Steam: Steam's own Game Info, artwork and achievement list | Nothing |
+| Steam Store Mirror | For a PC game that is also on Steam: Steam's own Game Info and artwork | Nothing |
 | IGDB | Game Info, trailers, artwork | A free Twitch developer app (Client ID and Secret) |
 | ScreenScraper | Game Info, screenshots, artwork and manuals for console and retro games | A screenscraper.fr account |
 | SteamGridDB | Artwork and an icon for games with no Steam match (empty slots only) | A free API key |
@@ -63,7 +63,10 @@ Add the ones you want in Settings › Steam Cartridges › **Add source**.
 | Xbox, GOG, Ubisoft | That store's achievements, icons, rarity and unlocks | Your account |
 | Exophase | Achievements for EA, Battle.net, Xbox, GOG and Ubisoft games from your public profile, and real trophy rarity for emulator games | Your username (rarity needs nothing) |
 
-Unlocks from RetroArch, DuckStation, PCSX2, Dolphin and PPSSPP show live as you play, from the emulator's own log.
+RetroAchievements unlocks show as you play: within seconds from the emulator's own log (RetroArch, DuckStation, PCSX2,
+Dolphin, PPSSPP, once its log is on), else from your profile every few minutes and when the game closes
+([details](Achievements.md#unlocks-while-you-play)). Which source answers which game, and what each needs, is in
+[Achievements.md](Achievements.md).
 More on each achievements source: [Achievements.md](Achievements.md).
 
 ## Install
