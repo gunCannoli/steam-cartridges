@@ -671,6 +671,7 @@ function M.link_igdb(s_appid, igdb_id, title, preview)
   meta.linked, meta.custom_override = { source = "igdb", id = tonumber(igdb_id) }, false
   metadata_db.set(s_appid, meta, true)
   require("fresh_policy").touch(s_appid, "metadata", now_ms())
+  require("fresh_policy").forget_error(s_appid, "media")
   return { ok = true, metadata = meta }
 end
 

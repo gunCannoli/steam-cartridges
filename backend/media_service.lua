@@ -64,7 +64,7 @@ local function provided_items(appid)
 end
 
 local function ss_jeu(appid, title, info)
-  return (M.deps.ss_jeu or require("screenscraper_media").jeu_for)(appid, title, info)
+  return (M.deps.ss_jeu or require("screenscraper_media").jeu_for)(appid, title, info, { max_queries = 2, timeout = 5 })
 end
 
 --- One IGDB game -> media items (pure): { kind, source = "igdb", youtube?, url?, thumb?, width?, height?, title? }.
@@ -130,7 +130,8 @@ function M.ensure(appid, ctx)
   if use_store and pushed_fill == false then use_igdb, use_ss = false, false end
   local can_fetch = ((use_igdb or use_ss) and not ctx.noNetwork) or use_store
   if stored then
-    local due = ctx.force or fresh().is_stale(appid, "media", { status = "ok" }, now_ms())
+    local due = ctx.force or (use_igdb and tonumber(stored.igdb_id) ~= igdb_id)
+      or fresh().is_stale(appid, "media", { status = "ok" }, now_ms())
     if use_store and not ctx.noNetwork and not due then
       -- Pushed media the stored list does not have yet (an extension reported after the last refresh): refresh now.
       local has, seen, dup = false, {}, false

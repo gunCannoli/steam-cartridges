@@ -70,7 +70,7 @@ function M.jeu_url(appid, rom_path, system_id, crc, md5, name)
   return url
 end
 
-function M.fetch_jeu(appid, rom_path, system_id, crc, md5, name)
+function M.fetch_jeu(appid, rom_path, system_id, crc, md5, name, opts)
   if not appid then return nil, "not-found" end
   if jeu_cache[appid] then return jeu_cache[appid] end
 
@@ -80,7 +80,7 @@ function M.fetch_jeu(appid, rom_path, system_id, crc, md5, name)
   local ok, res = pcall(net.get, url, {
     source = "screenscraper",
     user_agent = "steam-cartridges/1.0",
-    timeout = 15,
+    timeout = (opts and opts.timeout) or 15,
   })
 
   -- Never log `url`: it carries the account credentials.
@@ -121,7 +121,7 @@ end
 ---@param appid number
 ---@param title string|nil
 ---@param info table|nil  the registry.shortcut entry
-function M.jeu_for(appid, title, info)
+function M.jeu_for(appid, title, info, opts)
   local ra = require("retroachievements")
   local rom_path = info and ra.extract_rom_path(info.exe, info.launch_options) or nil
   local md5 = rom_path and ra.compute_rom_md5(rom_path) or nil
@@ -134,12 +134,12 @@ function M.jeu_for(appid, title, info)
   end
   local has_title = type(title) == "string" and title ~= ""
   -- No ROM and no console (a PC game, a fan game): jeuInfos has nothing to match on, so look the game up by name.
-  if not rom_path and has_title and not system_id then return M.search_jeu(appid, title, nil) end
+  if not rom_path and has_title and not system_id then return M.search_jeu(appid, title, nil, opts) end
   -- jeuInfos answers 400 ("systemeid obligatoire") for a name with no hash, and finds nothing without a ROM: search.
-  if has_title and not md5 and (not rom_path or not system_id) then return M.search_jeu(appid, title, system_id) end
-  local jeu, err = M.fetch_jeu(appid, rom_path, system_id, nil, md5, title)
+  if has_title and not md5 and (not rom_path or not system_id) then return M.search_jeu(appid, title, system_id, opts) end
+  local jeu, err = M.fetch_jeu(appid, rom_path, system_id, nil, md5, title, opts)
   -- No ROM match (a ROM name or dump ScreenScraper does not know), or no ROM file: look the title up on that console.
-  if not jeu and has_title and err ~= "no-credentials" then return M.search_jeu(appid, title, system_id) end
+  if not jeu and has_title and err ~= "no-credentials" and (not opts or err ~= "request-failed") then return M.search_jeu(appid, title, system_id, opts) end
   return jeu, err
 end
 
@@ -307,7 +307,8 @@ local search_missed = {}
 --- What the last name search did (GetDiagnostics `ss_search`): the title, HTTP statuses, result count, the match. Holds no
 --- account and no address.
 M.last_search = nil
-function M.search_jeu(appid, title, system_id)
+function M.search_jeu(appid, title, system_id, opts)
+  opts = opts or {}
   if not appid or search_missed[appid] then return nil, "not-found" end
   if jeu_cache[appid] then return jeu_cache[appid] end
   local creds = config.get_screenscraper_credentials()
@@ -326,7 +327,7 @@ function M.search_jeu(appid, title, system_id)
   local trace = { title = title, system_id = system_id }
   M.last_search = trace
   local function get(url, stage)
-    local ok, res = pcall(net.get, url, { source = "screenscraper", user_agent = "steam-cartridges/1.0", timeout = 15 })
+    local ok, res = pcall(net.get, url, { source = "screenscraper", user_agent = "steam-cartridges/1.0", timeout = opts.timeout or 15 })
     trace[stage .. "_status"] = ok and res and res.status or (ok and "no-response" or "error")
     if ok and res and res.status ~= 200 and type(res.body) == "string" then trace[stage .. "_text"] = res.body:sub(1, 60) end
     if not ok or not res or res.status ~= 200 or not res.body then
@@ -360,7 +361,8 @@ function M.search_jeu(appid, title, system_id)
 
   trace.queries = {}
   local game, score, games
-  for _, q in ipairs(queries) do
+  for index, q in ipairs(queries) do
+    if opts.max_queries and index > opts.max_queries then break end
     local extra = "&recherche=" .. utils.url_encode(q)
     if system_id and system_id > 0 then extra = extra .. "&systemeid=" .. tostring(system_id) end
     local found = get(api("jeuRecherche.php", extra), "search")
@@ -386,7 +388,7 @@ function M.search_jeu(appid, title, system_id)
   logger:info(string.format("ScreenScraper name search for %q: %s", title,
     game and string.format("matched game %s (%.2f)", tostring(game.id), score) or "no match"))
   if not game then
-    search_missed[appid] = true
+    if not opts.max_queries then search_missed[appid] = true end
     return nil, "not-found"
   end
 

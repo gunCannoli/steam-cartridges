@@ -364,6 +364,7 @@ const steamStore = createSteamStore({ backend, identity, metadata, artwork });
 /** Game Data editor (app/game-editor.ts, features plan F1): the settings popup's use cases. */
 const gameEditor = createGameEditor({
     backend,
+    refreshMedia: (appid) => { void media.ensure(appid, routing.getBucket(appid), records.store.get(appid)?.identity).catch(() => undefined); },
     records: records.store,
     ensureBase: (appid) => records.ensureBase(appid, shortcutTitle(appid) ?? ""),
     titleOf: (appid) => shortcutTitle(appid),

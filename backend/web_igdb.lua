@@ -775,6 +775,28 @@ function igdb.fetch_game_metadata(appid, raw_title, shortcut_info, extra_names)
   return meta
 end
 
+--- Search candidates for the manual link dialog without changing the saved game.
+function igdb.search_candidates(title)
+  if type(title) ~= "string" or #title < 2 then return nil, "Enter at least two characters." end
+  local results = query_igdb('fields name, first_release_date, platforms.name; search "' .. escape_query(title:sub(1, 120)) .. '"; limit 20;')
+  if not results then return nil, "IGDB did not answer. Try again." end
+  local choices = {}
+  for _, game in ipairs(results) do
+    if tonumber(game.id) and type(game.name) == "string" then
+      local platforms = {}
+      for _, platform in ipairs(type(game.platforms) == "table" and game.platforms or {}) do
+        if type(platform.name) == "string" then platforms[#platforms + 1] = platform.name end
+      end
+      local details = table.concat(platforms, ", ")
+      if tonumber(game.first_release_date) then
+        details = os.date("!%Y", tonumber(game.first_release_date)) .. (details ~= "" and " ? " .. details or "")
+      end
+      choices[#choices + 1] = { key = tostring(game.id), label = game.name, details = details }
+    end
+  end
+  return choices
+end
+
 --- Fetch full metadata for a specific IGDB game ID
 ---@param appid number
 ---@param igdb_id number|string

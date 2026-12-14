@@ -253,7 +253,7 @@ export const EMPTY_ANSWER = (): { vecContent: FeedItem[]; mapVotes: Map<string, 
 export const COVER_WAIT_MS = 8_000;
 
 /** How long a shortcut's first page waits for its media before Steam is told there is nothing (ms). */
-export const FIRST_PAGE_HOLD_MS = 120_000;
+export const FIRST_PAGE_HOLD_MS = 8_000;
 
 export interface FirstPageHold {
     /** A promise Steam's loader awaits: its answer once `release(appid)` runs, or after the time limit. */
@@ -275,6 +275,7 @@ export function createFirstPageHold(
         set: (fn, delay) => setTimeout(fn, delay),
         clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
     },
+    onTimeout: (appid: number) => void = () => {},
 ): FirstPageHold {
     const held = new Map<number, Array<() => void>>();
     const release = (appid: number): void => {
@@ -290,7 +291,7 @@ export function createFirstPageHold(
                     timers.clear(timer);
                     resolve(answerFor(appid));
                 };
-                timer = timers.set(done, ms);
+                timer = timers.set(() => { onTimeout(appid); release(appid); }, ms);
                 const list = held.get(appid) ?? [];
                 list.push(done);
                 held.set(appid, list);

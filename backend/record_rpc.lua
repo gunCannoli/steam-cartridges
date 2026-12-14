@@ -52,6 +52,7 @@ RPC.EnsureFresh = method("EnsureFresh", function(data)
   if not is_shortcut(appid) then return { error = "not a shortcut" } end
   local requested = need(data, "parts")
   local ctx = data.context or {}
+  local caller_offline = ctx.noNetwork == true
   -- Library Setup (ADR-0086): until the user has run it, and for a game the user has not validated (a new game, a
   -- skipped one), a view or the sync answers from disk only. A game from before setup ("existing") fetches as before.
   local gate_open = require("setup_store").gate_open()
@@ -133,11 +134,28 @@ RPC.EnsureFresh = method("EnsureFresh", function(data)
       end
     elseif name == "media" then
       -- Community media (features plan F2): a failure less than 30 min ago is answered from memory, as for artwork.
-      local recent = not ctx.force and fresh().recent_error(appid, "media", now_ms())
+      local media_ctx = ctx
+      -- A deliberate IGDB link is enough to fetch that game's community media, even if this
+      -- shortcut has not gone through Library Setup. Do not open the gate for other parts.
+      local rec = require("web_metadata_db").get(appid)
+      local linked = type(rec) == "table" and rec.linked
+      if gate_open and not caller_offline and ctx.allowWeb
+          and type(linked) == "table" and linked.source == "igdb" and tonumber(linked.id) then
+        media_ctx = {}
+        for k, v in pairs(ctx) do media_ctx[k] = v end
+        media_ctx.noNetwork = false
+        media_ctx.igdb_id = tonumber(linked.id)
+        media_ctx.allowScreenscraper = false
+      end
+      local recent = not media_ctx.force and fresh().recent_error(appid, "media", now_ms())
       if recent then
         parts.media = recent
       else
-        parts.media = media_service.ensure(appid, ctx)
+        parts.media = media_service.ensure(appid, media_ctx)
+        -- A setup-gated game cannot fetch now: do not leave the community loader waiting indefinitely.
+        if parts.media.status == "pending" and media_ctx.noNetwork and (not gate_open or not may_fetch) then
+          parts.media = { status = "unsupported", message = "library setup", checkedAt = now_ms() }
+        end
         if parts.media.status == "error" then
           fresh().remember_error(appid, "media", now_ms(), parts.media)
         else
@@ -405,6 +423,10 @@ end)
 RPC.IgdbLink = method("IgdbLink", function(data)
   local appid = need(data, "appid")
   if not is_shortcut(appid) then return { error = "not a shortcut" } end
+  if data.preview and type(data.igdb_id) == "string" and not tonumber(data.igdb_id) then
+    local choices, err = require("web_igdb").search_candidates(data.igdb_id)
+    return { choices = choices or {}, error = err }
+  end
   return metadata_service.link_igdb(tonumber(appid), need(data, "igdb_id"), data.title, data.preview)
 end, { user_action = true })
 

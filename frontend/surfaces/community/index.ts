@@ -94,7 +94,10 @@ const viewerUrlsByApp = new Map<number, string[]>();
 let cardsHook: ReturnType<typeof keepJsxPatched> | undefined;
 let cardsHidden = 0;
 /** First-page loads held while a shortcut's media is being fetched (core.createFirstPageHold). */
-const firstPageHold = createFirstPageHold((appid) => loaderAnswer(appid, 1, (id) => feeds.get(id)) ?? EMPTY_ANSWER());
+const firstPageHold = createFirstPageHold(
+    (appid) => loaderAnswer(appid, 1, (id) => feeds.get(id)) ?? EMPTY_ANSWER(),
+    undefined, undefined, (appid) => settled.add(appid),
+);
 /** Shortcuts whose media part is final here: a feed exists, or none will (so nothing is held for them). */
 const settled = new Set<number>();
 /** Shortcuts whose feed waits for the manual's first-page cover: 'waiting' until it arrives or COVER_WAIT_MS passes, then 'done' (once per session). */
@@ -224,6 +227,10 @@ function patchLoader(section: new (props: unknown) => { m_loader?: object }): vo
                 if (appid !== undefined && Number(args[1]) <= 1 && !settled.has(appid)) {
                     served++;
                     return firstPageHold.hold(appid);
+                }
+                if (appid !== undefined) {
+                    served++;
+                    return Promise.resolve(EMPTY_ANSWER());
                 }
                 return callOriginal;
             }
@@ -562,7 +569,9 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
                 return;
             }
             const feed = toFeedItems(appid, items, (key) => deps.imageOf(appid, key), (key) => deps.coverOf(appid, key));
+            const wasSettled = !feeds.has(appid) && settled.has(appid);
             feeds.set(appid, feed);
+            if (wasSettled) reloadNativeSection(appid);
             if (typeof native === "number") {
                 nativeFill.set(native, appid);
                 const stamp = `${native}:${appid}:${items.length}`;

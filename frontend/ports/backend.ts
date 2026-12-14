@@ -597,8 +597,8 @@ export const backend = {
         return call<AchievementPackExplain>("AchievementPacksExplain", { appid });
     },
     /** `preview`: return the game without saving it (the user confirms first, ADR-0079). */
-    igdbLink(appid: number, igdb_id: number, title?: string, preview?: boolean) {
-        return call<{ ok?: boolean; preview?: boolean; metadata?: GameMetadata; error?: string }>("IgdbLink", { appid, igdb_id, title, preview });
+    igdbLink(appid: number, igdb_id: number | string, title?: string, preview?: boolean) {
+        return call<{ ok?: boolean; preview?: boolean; metadata?: GameMetadata; choices?: Array<{ key: string; label: string; details?: string }>; error?: string }>("IgdbLink", { appid, igdb_id, title, preview });
     },
     /** `preview`: return the game without saving it (the user confirms first, ADR-0079). */
     screenscraperLink(appid: number, ss_id: number, title?: string, preview?: boolean) {

@@ -6,7 +6,7 @@
 import { asList } from "../../kernel/lists";
 import { backend, type AchievementPackInfo, type StoreCandidate } from "../../ports/backend";
 import type { PanelContext } from "../context";
-import { hashLine, igdbId, ssId, steamChoice, steamQuery, type LinkSource } from "./link-wizard-state";
+import { hashLine, ssId, steamChoice, steamQuery, type LinkSource } from "./link-wizard-state";
 import { backend as storeBackend } from "../../third-party/backend";
 import { pushGame } from "../../third-party/push";
 import { pushLinked } from "../../third-party/live-unlocks";
@@ -45,17 +45,19 @@ export function gameDataSources(appid: number, editor: PanelContext["editor"], s
     const igdb: LinkSource = {
         id: "igdb",
         name: "IGDB",
-        fields: [{ label: "IGDB game id", description: "The id on the game's igdb.com page" }],
+        fields: [{ label: "IGDB game title or ID", description: "Search by name or enter its IGDB ID" }],
         parse: (v) => {
-            const id = igdbId(v[0] ?? "");
-            return id !== undefined ? String(id) : undefined;
+            const q = (v[0] ?? "").trim();
+            return q.length >= 2 || /^[1-9]$/.test(q) ? q : undefined;
         },
         async find(query) {
+            if (!/^[1-9]\d*$/.test(query)) {
+                const res = await backend.igdbLink(appid, query, undefined, true);
+                return { choices: res.choices ?? [], error: res.error ?? (res.choices?.length ? undefined : "No IGDB game found.") };
+            }
             const res = await editor.previewIgdb(appid, Number(query));
             if (res.error || !res.game) return { choices: [], error: res.error ?? "IGDB did not return a game." };
-            return {
-                choices: [{ key: query, label: res.game.title, details: res.game.details }],
-            };
+            return { choices: [{ key: query, label: res.game.title, details: res.game.details }] };
         },
         async save(choice) {
             const res = await editor.linkIgdb(appid, Number(choice.key), choice.label);

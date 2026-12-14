@@ -62,6 +62,7 @@ export interface GameEditor {
 export interface GameEditorDeps {
     backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "screenscraperLink" | "deleteGameMetadata" | "logEvent">;
     records: RecordStore;
+    refreshMedia?(appid: ShortcutId): void;
     ensureBase(appid: ShortcutId): void;
     titleOf(appid: number): string | undefined;
     routeOf(appid: number): Route;
@@ -176,6 +177,7 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
             if (res.error) return { error: res.error };
             if (res.metadata) {
                 deps.records.update(id, { metadata: { status: "ok", data: res.metadata, source: "igdb" } });
+                deps.refreshMedia?.(id);
             }
             return {};
         },
