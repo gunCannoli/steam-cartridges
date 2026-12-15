@@ -52,6 +52,7 @@ RPC.EnsureFresh = method("EnsureFresh", function(data)
   if not is_shortcut(appid) then return { error = "not a shortcut" } end
   local requested = need(data, "parts")
   local ctx = data.context or {}
+  local caller_offline = ctx.noNetwork == true -- a paint from disk; a fetch follows it
   -- Library Setup (ADR-0086): until the user has run it, and for a game the user has not validated (a new game, a
   -- skipped one), a view or the sync answers from disk only. A game from before setup ("existing") fetches as before.
   local gate_open = require("setup_store").gate_open()
@@ -151,6 +152,11 @@ RPC.EnsureFresh = method("EnsureFresh", function(data)
         parts.media = recent
       else
         parts.media = media_service.ensure(appid, ctx)
+        -- Held back by Library Setup, not by a paint: no fetch will follow, so the answer is final. "pending" kept Steam's
+        -- Community Content placeholder loading for nothing (public PR #11).
+        if parts.media.status == "pending" and not caller_offline and (not gate_open or not may_fetch) then
+          parts.media = { status = "unsupported", message = "library setup", checkedAt = now_ms() }
+        end
         if parts.media.status == "error" then
           fresh().remember_error(appid, "media", now_ms(), parts.media)
         else
@@ -424,6 +430,12 @@ RPC.IgdbLink = method("IgdbLink", function(data)
   local appid = need(data, "appid")
   if not is_shortcut(appid) then return { error = "not a shortcut" } end
   return metadata_service.link_igdb(tonumber(appid), need(data, "igdb_id"), data.title, data.preview)
+end, { user_action = true })
+
+--- { title }: the IGDB games a title finds, for the link popup; nothing is saved.
+RPC.IgdbSearch = method("IgdbSearch", function(data)
+  local choices, err = require("web_igdb").search_candidates(need(data, "title"))
+  return { candidates = choices or {}, error = err }
 end, { user_action = true })
 
 --- { appid, ss_id, title }: link a game to a ScreenScraper game and take its Game Info, saved as the user's own edit (as

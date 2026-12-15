@@ -307,6 +307,10 @@ local search_missed = {}
 --- What the last name search did (GetDiagnostics `ss_search`): the title, HTTP statuses, result count, the match. Holds no
 --- account and no address.
 M.last_search = nil
+--- Seconds one name search may spend before it stops starting new queries: up to four titles are tried, each may take 15 s on a
+--- slow day, and the backend and the page's Community Content wait for them. Out of time is a failure, never "no such game".
+M.SEARCH_BUDGET_S = 20
+M.clock = os.time -- tests
 function M.search_jeu(appid, title, system_id)
   if not appid or search_missed[appid] then return nil, "not-found" end
   if jeu_cache[appid] then return jeu_cache[appid] end
@@ -360,7 +364,13 @@ function M.search_jeu(appid, title, system_id)
 
   trace.queries = {}
   local game, score, games
-  for _, q in ipairs(queries) do
+  local began = M.clock()
+  for index, q in ipairs(queries) do
+    if index > 1 and M.clock() - began >= M.SEARCH_BUDGET_S then
+      trace.out_of_time = true
+      logger:info(string.format("ScreenScraper name search for %q: stopped after %d of %d queries (slow answers)", title, index - 1, #queries))
+      return nil, "request-failed"
+    end
     local extra = "&recherche=" .. utils.url_encode(q)
     if system_id and system_id > 0 then extra = extra .. "&systemeid=" .. tostring(system_id) end
     local found = get(api("jeuRecherche.php", extra), "search")

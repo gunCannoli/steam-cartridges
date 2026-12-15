@@ -4,7 +4,7 @@
 import type { ShortcutId } from "../kernel/appid";
 import { toShortcutId } from "../kernel/appid.ts";
 import type { GameMetadata, Identity, Part, RecordStore, Route } from "../kernel/record";
-import type { backend as Backend, StoreCandidate, StoreMapping } from "../ports/backend";
+import type { backend as Backend, IgdbCandidate, StoreCandidate, StoreMapping } from "../ports/backend";
 import { applyDraft, type MetadataDraft } from "../domain/metadata-edit.ts";
 import { asList } from "../kernel/lists.ts";
 
@@ -50,6 +50,8 @@ export interface GameEditor {
     /** reject = also remember the native app as "never suggest again". */
     unlink(appid: number, reject: boolean): Promise<{ error?: string }>;
     linkIgdb(appid: number, igdbId: number, title?: string): Promise<{ error?: string }>;
+    /** The IGDB games a title finds, not saved. */
+    searchIgdb(title: string): Promise<{ candidates: IgdbCandidate[]; error?: string }>;
     /** The IGDB game of an id, not saved. */
     previewIgdb(appid: number, igdbId: number): Promise<{ game?: LinkPreview; error?: string }>;
     linkScreenscraper(appid: number, ssId: number, title?: string): Promise<{ error?: string }>;
@@ -60,7 +62,7 @@ export interface GameEditor {
 }
 
 export interface GameEditorDeps {
-    backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "screenscraperLink" | "deleteGameMetadata" | "logEvent">;
+    backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "igdbSearch" | "screenscraperLink" | "deleteGameMetadata" | "logEvent">;
     records: RecordStore;
     ensureBase(appid: ShortcutId): void;
     titleOf(appid: number): string | undefined;
@@ -183,6 +185,11 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
                 }
             }
             return {};
+        },
+
+        async searchIgdb(title) {
+            const res = await deps.backend.igdbSearch(title);
+            return { candidates: asList<IgdbCandidate>(res.candidates), error: res.error };
         },
 
         async previewIgdb(appid, igdbId) {

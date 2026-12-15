@@ -775,6 +775,40 @@ function igdb.fetch_game_metadata(appid, raw_title, shortcut_info, extra_names)
   return meta
 end
 
+--- The IGDB games a typed title finds, for the manual link popup (IgdbSearch). Nothing is saved.
+--- The idea and the first version are Phalk's (public PR #11).
+---@param title string
+---@return table|nil choices  { { igdb_id, name, year?, platforms }, ... }
+---@return string|nil error
+function igdb.search_candidates(title)
+  -- A quote or a backslash would end or break the query's string.
+  local q = type(title) == "string" and title:gsub('["\\%c]', " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+  if #q < 2 then return nil, "Enter at least two characters." end
+  if #q > 120 then q = q:sub(1, 120):gsub("[\194-\244][\128-\191]*$", "") end -- never half a UTF-8 character
+  if not config.get_twitch_credentials() then return nil, "Add your IGDB account first (Metadata > Add service)." end
+  local results = query_igdb('fields name, first_release_date, platforms.name; search "' .. q .. '"; limit 20;')
+  if not results then return nil, "IGDB did not answer. Check your connection and press Retry." end
+  -- The game named exactly as typed first (IGDB lists "Frontline 1942" before "1942"), the rest in IGDB's order.
+  local choices, exact = {}, 0
+  for _, game in ipairs(results) do
+    if type(game) == "table" and tonumber(game.id) and type(game.name) == "string" then
+      local platforms = {}
+      for _, p in ipairs(type(game.platforms) == "table" and game.platforms or {}) do
+        if type(p) == "table" and type(p.name) == "string" then platforms[#platforms + 1] = p.name end
+      end
+      -- A release before 1970 is a negative time, which os.date refuses on Windows.
+      local released = type(game.first_release_date) == "number" and game.first_release_date or nil
+      local same = game.name:lower() == q:lower()
+      if same then exact = exact + 1 end
+      table.insert(choices, same and exact or #choices + 1, {
+        igdb_id = tonumber(game.id), name = game.name, platforms = platforms,
+        year = released and released >= 0 and tonumber(os.date("!%Y", released)) or nil,
+      })
+    end
+  end
+  return choices
+end
+
 --- Fetch full metadata for a specific IGDB game ID
 ---@param appid number
 ---@param igdb_id number|string

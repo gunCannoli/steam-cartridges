@@ -47,6 +47,20 @@ function ownedName(appid: number): string | undefined {
     }
 }
 
+/** An IGDB search result (ports/backend IgdbCandidate, repeated here to keep this file import-free). */
+export interface IgdbGame {
+    igdb_id: number;
+    name: string;
+    year?: number;
+    platforms?: unknown;
+}
+
+/** One IGDB title search result as a popup choice: the year and platforms tell same-named games apart. */
+export function igdbChoice(c: IgdbGame): LinkChoice {
+    const platforms = Array.isArray(c.platforms) ? c.platforms.join(", ") : "";
+    return { key: String(c.igdb_id), label: c.name, details: [c.year, platforms, `IGDB #${c.igdb_id}`].filter(Boolean).join(" · ") };
+}
+
 export interface LinkSource {
     id: string; // "steam" | "igdb" | "screenscraper" | "ra" | "pack" | "none"
     name: string;
@@ -116,6 +130,12 @@ export function igdbId(input: string): number | undefined {
     const cleaned = input.trim();
     const num = parseInt(cleaned, 10);
     return !isNaN(num) && num > 0 && String(num) === cleaned ? num : undefined;
+}
+
+/** What the IGDB field accepts: an id, or a title of at least 2 characters. */
+export function igdbQuery(input: string): string | undefined {
+    const t = input.trim();
+    return t.length >= 2 || igdbId(t) !== undefined ? t : undefined;
 }
 
 /** A bare positive integer, or the id in a screenscraper.fr game page address (`gameid=1234`), else undefined. */

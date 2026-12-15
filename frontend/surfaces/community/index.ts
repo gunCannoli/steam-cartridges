@@ -94,7 +94,15 @@ const viewerUrlsByApp = new Map<number, string[]>();
 let cardsHook: ReturnType<typeof keepJsxPatched> | undefined;
 let cardsHidden = 0;
 /** First-page loads held while a shortcut's media is being fetched (core.createFirstPageHold). */
-const firstPageHold = createFirstPageHold((appid) => loaderAnswer(appid, 1, (id) => feeds.get(id)) ?? EMPTY_ANSWER());
+const firstPageHold = createFirstPageHold((appid) => {
+    const answer = loaderAnswer(appid, 1, (id) => feeds.get(id));
+    if (!answer) answeredEmpty.add(appid);
+    return answer ?? EMPTY_ANSWER();
+});
+/** Shortcuts whose section was told there is no content: a feed that comes later (slow source, a new link) needs a fresh load. */
+const answeredEmpty = new Set<number>();
+/** Late feeds shown by a fresh load (diagnostics). */
+let lateReloads = 0;
 /** Shortcuts whose media part is final here: a feed exists, or none will (so nothing is held for them). */
 const settled = new Set<number>();
 /** Shortcuts whose feed waits for the manual's first-page cover: 'waiting' until it arrives or COVER_WAIT_MS passes, then 'done' (once per session). */
@@ -157,7 +165,8 @@ function reloadNativeSection(native: number): void {
                 continue;
             }
             const old = section.m_loader;
-            if (!old || section.props?.appid !== native || typeof old.constructor !== "function") continue;
+            const shown = section.props?.appid;
+            if (!old || (toShortcutId(shown) ?? shown) !== native || typeof old.constructor !== "function") continue;
             old.CancelRequests?.();
             const fresh = new old.constructor(native) as NonNullable<SectionInstance["m_loader"]>;
             const el = section.m_elInnerContainer;
@@ -174,6 +183,15 @@ function reloadNativeSection(native: number): void {
     } catch (err) {
         deps.reportError("community", err);
     }
+}
+
+/** The shortcut's feed is final: answer what is held for it, and load again a section that was already told there is nothing. */
+function serveFeed(appid: number): void {
+    settled.add(appid);
+    firstPageHold.release(appid);
+    if (!answeredEmpty.delete(appid)) return;
+    lateReloads++;
+    reloadNativeSection(appid);
 }
 
 /**
@@ -225,6 +243,7 @@ function patchLoader(section: new (props: unknown) => { m_loader?: object }): vo
                     served++;
                     return firstPageHold.hold(appid);
                 }
+                if (appid !== undefined && Number(args[1]) <= 1) answeredEmpty.add(appid);
                 return callOriginal;
             }
             served++;
@@ -528,13 +547,14 @@ export function communityDiagnostics(): {
     oursFor: number[];
     firstPageLoads: number;
     loaderRebuilds: number;
+    lateReloads: number;
     cardsHidden: number;
     cardsHook: boolean;
     jsx: JsxHookDiagnostics[];
 } {
     const counts: Record<number, number> = {};
     feeds.forEach((feed, appid) => (counts[appid] = feed.length));
-    return { patched: !!unpatchLoader, feeds: counts, served, filled, loaded: [...loaded], nativeFill: Object.fromEntries(nativeFill), oursFor: [...oursFor], firstPageLoads, loaderRebuilds, cardsHidden, cardsHook: !!cardsHook, jsx: hook?.diagnostics() ?? lastJsx };
+    return { patched: !!unpatchLoader, feeds: counts, served, filled, loaded: [...loaded], nativeFill: Object.fromEntries(nativeFill), oursFor: [...oursFor], firstPageLoads, loaderRebuilds, lateReloads, cardsHidden, cardsHook: !!cardsHook, jsx: hook?.diagnostics() ?? lastJsx };
 }
 
 export function createCommunitySurface(d: CommunityDeps): Surface {
@@ -588,15 +608,13 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
                     coverWait.set(appid, "waiting");
                     setTimeout(() => {
                         coverWait.set(appid, "done");
-                        settled.add(appid);
-                        firstPageHold.release(appid);
+                        serveFeed(appid);
                     }, COVER_WAIT_MS);
                 }
                 return;
             }
             coverWait.set(appid, "done");
-            settled.add(appid);
-            firstPageHold.release(appid);
+            serveFeed(appid);
         },
         clear: (appid) => {
             forgetViewerMeta(appid);
@@ -605,6 +623,7 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
             settled.delete(appid);
             coverWait.delete(appid);
             firstPageHold.release(appid);
+            answeredEmpty.delete(appid);
         },
         uninstall() {
             unpatchLoader?.();
@@ -616,6 +635,7 @@ export function createCommunitySurface(d: CommunityDeps): Surface {
             learnScheduled = false;
             firstPageHold.releaseAll();
             settled.clear();
+            answeredEmpty.clear();
             coverWait.clear();
             feeds.clear();
             nativeFill.clear();

@@ -95,6 +95,7 @@ PreviewAchievementSource = RECORD_RPC.PreviewAchievementSource
 PreviewExophaseSource    = RECORD_RPC.PreviewExophaseSource
 ClearAchievementSource = RECORD_RPC.ClearAchievementSource
 IgdbLink       = RECORD_RPC.IgdbLink
+IgdbSearch     = RECORD_RPC.IgdbSearch
 ScreenscraperLink   = RECORD_RPC.ScreenscraperLink
 CheckUnlocks   = RECORD_RPC.CheckUnlocks
 GetNewShortcuts = RECORD_RPC.GetNewShortcuts

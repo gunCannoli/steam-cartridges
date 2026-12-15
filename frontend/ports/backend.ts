@@ -292,6 +292,14 @@ export interface RecordResponse {
 /** One GetAllRecords page, well under Millennium's 8 MB limit on an answer (the JSON text grows when it is escaped). */
 const ALL_RECORDS_PAGE_BYTES = 3_000_000;
 
+/** One game of an IGDB title search (IgdbSearch). */
+export interface IgdbCandidate {
+    igdb_id: number;
+    name: string;
+    year?: number;
+    platforms?: string[];
+}
+
 export const backend = {
     ensureFresh(appid: number, parts: RecordPart[], ctx: FreshContext, opts?: CallOptions): Promise<RecordResponse> {
         return call<RecordResponse>("EnsureFresh", { appid, parts, context: ctx }, opts);
@@ -601,6 +609,10 @@ export const backend = {
     /** `preview`: return the game without saving it (the user confirms first, ADR-0079). */
     igdbLink(appid: number, igdb_id: number, title?: string, preview?: boolean) {
         return call<{ ok?: boolean; preview?: boolean; metadata?: GameMetadata; error?: string }>("IgdbLink", { appid, igdb_id, title, preview });
+    },
+    /** The IGDB games a title finds; nothing is saved. An empty list arrives as `{}` (guardrail 21). */
+    igdbSearch(title: string) {
+        return call<{ candidates?: IgdbCandidate[]; error?: string }>("IgdbSearch", { title });
     },
     /** `preview`: return the game without saving it (the user confirms first, ADR-0079). */
     screenscraperLink(appid: number, ss_id: number, title?: string, preview?: boolean) {

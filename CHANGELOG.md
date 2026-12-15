@@ -22,6 +22,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
   Community Content. Games that were already linked by hand (even if previously skipped in Library Setup) now fetch community
   media automatically on open, fall back to stored `igdb_id`/`ss_id` links on disk when missing from the request context, use
   ScreenScraper's ID lookup first for manually linked games, and invalidate cached media right away when the linked game changes.
+- **Link a game to IGDB by its title.** The IGDB window in Properties › Cartridge now takes a title as well as an id, and lists the
+  games found with their year and platforms so you can pick the right one; nothing is saved until you confirm. A number that is also
+  a title (*1942*) finds both. Thanks to [@Phalk](https://github.com/Phalk) (#11).
+- **Community Content stuck loading.** The loading placeholder now ends after 20 seconds instead of 2 minutes, pictures and videos
+  that arrive later still appear without reopening the page, a game not confirmed in Library Setup no longer shows a placeholder for
+  content that will not be fetched, and a slow ScreenScraper title search stops early and is tried again later. Thanks to
+  [@Phalk](https://github.com/Phalk) (#11).
 - **Quit check error when `pack_watcher` is absent.** Guarded `CheckUnlocks`'s optional `pack_watcher` cleanup so quitting a game
   without a watcher module no longer logs an RPC error.
 

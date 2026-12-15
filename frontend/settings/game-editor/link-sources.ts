@@ -6,7 +6,7 @@
 import { asList } from "../../kernel/lists";
 import { backend, type AchievementPackInfo, type StoreCandidate } from "../../ports/backend";
 import type { PanelContext } from "../context";
-import { hashLine, igdbId, ssId, steamChoice, steamQuery, type LinkSource } from "./link-wizard-state";
+import { hashLine, igdbChoice, igdbId, igdbQuery, ssId, steamChoice, steamQuery, type LinkChoice, type LinkSource } from "./link-wizard-state";
 import { backend as storeBackend } from "../../third-party/backend";
 import { pushGame } from "../../third-party/push";
 import { pushLinked } from "../../third-party/live-unlocks";
@@ -45,17 +45,23 @@ export function gameDataSources(appid: number, editor: PanelContext["editor"], s
     const igdb: LinkSource = {
         id: "igdb",
         name: "IGDB",
-        fields: [{ label: "IGDB game id", description: "The id on the game's igdb.com page" }],
-        parse: (v) => {
-            const id = igdbId(v[0] ?? "");
-            return id !== undefined ? String(id) : undefined;
-        },
+        fields: [{ label: "IGDB game title or id", description: "A title, or the id on the game's igdb.com page" }],
+        parse: (v) => igdbQuery(v[0] ?? ""),
         async find(query) {
-            const res = await editor.previewIgdb(appid, Number(query));
-            if (res.error || !res.game) return { choices: [], error: res.error ?? "IGDB did not return a game." };
-            return {
-                choices: [{ key: query, label: res.game.title, details: res.game.details }],
-            };
+            const id = igdbId(query);
+            const byId: LinkChoice[] = [];
+            let idError: string | undefined;
+            if (id !== undefined) {
+                const res = await editor.previewIgdb(appid, id);
+                if (res.game) byId.push({ key: String(id), label: res.game.title, details: [res.game.details, `IGDB #${id}`].filter(Boolean).join(" · ") });
+                else idError = res.error;
+                if (query.length < 2) return { choices: byId, error: res.game ? undefined : (idError ?? "IGDB did not return a game.") };
+            }
+            // A number can be a title too ("1942"): the game with that id first, then the games with that name.
+            const found = await editor.searchIgdb(query);
+            const choices = [...byId, ...found.candidates.map(igdbChoice).filter((c) => c.key !== byId[0]?.key)];
+            if (choices.length === 0) return { choices, error: found.error ?? "No IGDB game has this title or id." };
+            return { choices };
         },
         async save(choice) {
             const res = await editor.linkIgdb(appid, Number(choice.key), choice.label);

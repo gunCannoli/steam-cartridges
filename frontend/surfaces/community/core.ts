@@ -252,8 +252,11 @@ export const EMPTY_ANSWER = (): { vecContent: FeedItem[]; mapVotes: Map<string, 
 /** How long a feed whose manual has no first-page cover yet waits for it before it is served with the placeholder (ms). */
 export const COVER_WAIT_MS = 8_000;
 
-/** How long a shortcut's first page waits for its media before Steam is told there is nothing (ms). */
-export const FIRST_PAGE_HOLD_MS = 120_000;
+/**
+ * How long a shortcut's first page waits for its media before Steam is told there is nothing (ms). Media that arrives later
+ * still shows: the surface gives the section a fresh load.
+ */
+export const FIRST_PAGE_HOLD_MS = 20_000;
 
 export interface FirstPageHold {
     /** A promise Steam's loader awaits: its answer once `release(appid)` runs, or after the time limit. */
@@ -290,7 +293,12 @@ export function createFirstPageHold(
                     timers.clear(timer);
                     resolve(answerFor(appid));
                 };
-                timer = timers.set(done, ms);
+                timer = timers.set(() => {
+                    const rest = (held.get(appid) ?? []).filter((d) => d !== done);
+                    if (rest.length > 0) held.set(appid, rest);
+                    else held.delete(appid);
+                    done();
+                }, ms);
                 const list = held.get(appid) ?? [];
                 list.push(done);
                 held.set(appid, list);

@@ -4,7 +4,7 @@
 import type { AutoRoutingProfile, ServiceTarget } from '../domain/routing/policy';
 import type { MetadataDraft } from '../domain/metadata-edit';
 import type { GameMetadata, PlaytimeEntry, SyncProgress } from '../kernel/record';
-import type { SetupAnswer, SetupGame, SetupPlatform, StoreCandidate, StoreMapping } from '../ports/backend';
+import type { IgdbCandidate, SetupAnswer, SetupGame, SetupPlatform, StoreCandidate, StoreMapping } from '../ports/backend';
 import type { ReactElement } from 'react';
 
 /** Structural copy of app/game-editor.ts LinkPreview (settings never import app/). */
@@ -104,6 +104,7 @@ export interface PanelContext {
         link(appid: number, steamAppid: number, name?: string): Promise<{ error?: string }>;
         unlink(appid: number, reject: boolean): Promise<{ error?: string }>;
         linkIgdb(appid: number, igdbId: number, title?: string): Promise<{ error?: string }>;
+        searchIgdb(title: string): Promise<{ candidates: IgdbCandidate[]; error?: string }>;
         previewIgdb(appid: number, igdbId: number): Promise<{ game?: LinkPreview; error?: string }>;
         linkScreenscraper(appid: number, ssId: number, title?: string): Promise<{ error?: string }>;
         previewScreenscraper(appid: number, ssId: number): Promise<{ game?: LinkPreview; error?: string }>;
@@ -174,6 +175,7 @@ const INERT: PanelContext = {
         unlink: async () => ({ error: 'not ready' }),
         linkIgdb: async () => ({ error: 'not ready' }),
         linkScreenscraper: async () => ({ error: 'not ready' }),
+        searchIgdb: async () => ({ candidates: [], error: 'not ready' }),
         previewIgdb: async () => ({ error: 'not ready' }),
         previewScreenscraper: async () => ({ error: 'not ready' }),
         deleteMetadata: async () => {},
