@@ -555,15 +555,17 @@ function M.check_unlocks(shortcut_appid, native_appid, game_title, opts)
   local poll_ms = nil
   if port then
     for id, info in pairs(require("native_ports").read_unlocks(port)) do candidate_unlocks[id] = info end
-    if port.def and port.def.watch then
-      local watched, w_ms = require("pack_watcher").poll(s_appid, port, existing_unlocks, is_final)
+    local ok_pw, pw = pcall(require, "pack_watcher")
+    if port.def and port.def.watch and ok_pw and pw then
+      local watched, w_ms = pw.poll(s_appid, port, existing_unlocks, is_final)
       poll_ms = w_ms
       for id, info in pairs(watched) do candidate_unlocks[id] = info end
-    elseif is_final then
-      require("pack_watcher").stop(s_appid)
+    elseif is_final and ok_pw and pw then
+      pw.stop(s_appid)
     end
   elseif is_final then
-    require("pack_watcher").stop(s_appid)
+    local ok_pw, pw = pcall(require, "pack_watcher")
+    if ok_pw and pw then pw.stop(s_appid) end
   end
 
   -- 2. RPCS3 / shadPS4 trophy files

@@ -370,6 +370,7 @@ const gameEditor = createGameEditor({
     routeOf: (appid) => routing.getBucket(appid),
     metadata,
     identity,
+    media,
     steamStore,
 });
 
@@ -645,7 +646,9 @@ const playtimeState = () =>
 
 // ===== Playtime (app/playtime; the steam-non-steam-playtimes plugin's job, taken over 2026-11-12) =====
 // Sessions from the lifecycle sensor, totals in the backend's own playtime.json, shown in Steam's own play-bar stats
-// (surfaces/game-info). Active per the Track Playtime setting (playtimeMode; domain/merged-plugins).
+// (surfaces/game-info) and AppOverview (surfaces/library-home: Big Picture Home, Desktop Library Home & grid).
+// Active per the Track Playtime setting (playtimeMode; domain/merged-plugins).
+let lastPlaytimesSteam: Record<string, { minutes: number; two_weeks: number }> | undefined;
 const playtime = createPlaytime({
     enabled: playtimeOn,
     now: () => Math.floor(Date.now() / 1000),
@@ -653,12 +656,20 @@ const playtime = createPlaytime({
         const id = setInterval(fn, ms);
         return () => clearInterval(id);
     },
-    load: async () => (await backend.getPlaytimes())?.games,
+    load: async () => {
+        const res = await backend.getPlaytimes();
+        lastPlaytimesSteam = res?.steam;
+        return res?.games;
+    },
+    loadSteam: async () => lastPlaytimesSteam,
     record: async (appid, started, ended) => (await backend.recordPlaySession(appid, started, ended))?.playtime,
     set: async (appid, minutes) => (await backend.setPlaytime(appid, minutes))?.playtime,
     seed: async (items) => (await backend.seedPlaytimes(items))?.added ?? 0,
     steamCounts: () => steamShortcutPlaytimes(),
-    changed: () => refreshGameInfoInstances(),
+    changed: (appid) => {
+        refreshGameInfoInstances();
+        void refreshLibraryHome(appid);
+    },
     log: (message) => logger.info(message),
 });
 /** For CDP checks: the tracked totals and the running sessions. */
@@ -711,6 +722,7 @@ function startPlaytime(): void {
         if (key !== "playtimeMode") return;
         void begin();
         refreshGameInfoInstances();
+        void refreshLibraryHome();
         backend.logEvent("playtime", `setting changed: ${playtimeState()}`);
     });
     setTimeout(async () => {
@@ -1136,9 +1148,17 @@ async function init() {
     void Promise.allSettled(preloads).then(() => markPreloaded());
 
     // ===== Library grid =====
-    // Fills in last-played dates Steam does not have, from capture timestamps.
-    if (features.isEnabled("library-home")) await libraryStats.load();
-    runner.register(createLibraryHomeSurface({ ...surfaceDeps, stats: libraryStats }));
+    // Fills in last-played dates and playtime Steam does not populate on AppOverview (Big Picture Home, Desktop shelves & grid).
+    if (features.isEnabled("library-home")) {
+        await Promise.allSettled([libraryStats.load(), playtime.preload()]);
+    }
+    runner.register(
+        createLibraryHomeSurface({
+            ...surfaceDeps,
+            stats: libraryStats,
+            playtime: { of: (appid) => playtime.overviewOf(appid) },
+        }),
+    );
     // ===== Install state (ADR-0107) =====
     // Only shortcuts an extension reports: with no expansion, nothing is drawn.
     installStateSurface = createInstallStateSurface({
@@ -1177,7 +1197,7 @@ async function init() {
     bus.on("shortcut.quit", ({ appid, name }) => {
         logger.info(`${name} closed; refreshing its activity.`);
         void refreshLibraryApp(appid);
-        void libraryStats.load().then(refreshLibraryHome);
+        void libraryStats.load().then(() => refreshLibraryHome());
         void achievements.context(appid).then((ctx) => extensionApi.notifyAppQuit({ ...ctx, displayName: name ?? ctx.displayName }));
     });
     bus.on("shortcut.launched", ({ appid }) => {

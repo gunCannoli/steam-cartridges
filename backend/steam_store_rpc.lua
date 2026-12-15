@@ -55,6 +55,7 @@ RPC.SteamStoreSetMapping = method("SteamStoreSetMapping", function(data)
   local mapping, err = store.set_mapping(need(data, "appid"), need(data, "steam_appid"), data.name, "manual")
   if not mapping then return { error = err } end
   rebind_achievements(data.appid, mapping.steam_appid)
+  pcall(function() require("choices_store").validate_manual(data.appid, { steam_appid = mapping.steam_appid }) end)
   return { mapping = mapping }
 end, { user_action = true })
 

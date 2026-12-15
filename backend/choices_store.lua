@@ -62,6 +62,25 @@ function M.forget(appid)
   return save()
 end
 
+--- Mark a game validated because the user explicitly linked it by hand (Cartridge page: IGDB, ScreenScraper, Steam,
+--- achievements). Preserves any existing fields (platform, other ids) and promotes unanswered or skipped games so
+--- EnsureFresh can fetch their community media and updates.
+function M.validate_manual(appid, fields)
+  local prev = M.get(appid)
+  local c = {}
+  if type(prev) == "table" then
+    for k, v in pairs(prev) do c[k] = v end
+  end
+  c.kind = "validated"
+  if type(fields) == "table" then
+    for k, v in pairs(fields) do
+      if v ~= nil then c[k] = v end
+    end
+  end
+  c.at = os.time()
+  return M.set(appid, c)
+end
+
 --- May the plugin fetch for this game on its own? A validated or an existing game, never a skipped or unanswered one.
 function M.may_fetch(appid)
   local c = M.get(appid)

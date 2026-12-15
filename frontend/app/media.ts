@@ -79,6 +79,7 @@ export function createMedia(deps: MediaDeps): MediaResolver {
             route,
             identity,
             igdb_id: deps.records.get(appid)?.metadata?.data?.igdb_id,
+            ss_id: deps.records.get(appid)?.metadata?.data?.ss_id,
             allowWeb: deps.allowWeb(appid),
             allowScreenscraper: deps.allowScreenscraper(appid),
             cacheDays: cacheDays(),

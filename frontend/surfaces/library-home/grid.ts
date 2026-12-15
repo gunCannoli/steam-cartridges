@@ -4,41 +4,53 @@ import { Steam, waitFor } from 'steambrew-utils';
 import { logger } from '../../logger';
 import type { SurfaceDeps } from '../../kernel/surface';
 import { isShortcutAppId } from '../../kernel/appid';
+import { applyOverviewEnrichment, type OverviewPlaytime } from './core';
+
+export { applyOverviewEnrichment, type OverviewPlaytime };
 
 /** Set by createLibraryHomeSurface (plan § 7.0 D3/D6); open defaults until then. */
 export const deps: SurfaceDeps & {
   /** Capture stats per shortcut (app/library-stats, loaded before install and after a quit); O(1) reads. */
   stats: { get(appid: number): { newest: number; screenshots: number } | undefined; size(): number };
-} = { isEnabled: () => true, reportError: () => {}, stats: { get: () => undefined, size: () => 0 } };
+  /** Playtime per shortcut (app/playtime: tracked when on, else Steam's localconfig.vdf); O(1) reads. */
+  playtime: { of(appid: number): OverviewPlaytime | undefined };
+} = {
+  isEnabled: () => true,
+  reportError: () => {},
+  stats: { get: () => undefined, size: () => 0 },
+  playtime: { of: () => undefined },
+};
 
 /**
- * Fills in recent-activity timestamps for non-Steam games from their captures.
+ * Fills in recent-activity timestamps and playtime for non-Steam games on `AppOverview`.
  *
- * Steam tracks playtime for shortcuts it launched itself, but plenty of
- * non-Steam games show no date at all while clearly having been played — on the
- * dev machine, Breath of the Wild has 14 screenshots from March 2026 and a
- * last-played of `0`. A screenshot is hard evidence the game ran, so the newest
- * capture serves as a lower bound.
+ * Steam stores shortcut playtimes in `localconfig.vdf` (and `AppDetails` reads them once a game's
+ * detail page opens), but leaves `AppOverview.minutes_playtime_forever` and
+ * `minutes_playtime_last_two_weeks` at `0`. Big Picture Mode Home ("Recent Games" carousel ->
+ * "NOT PLAYED"), Desktop Library Home / Portrait Hover, Sort/Group by Hours Played, and the
+ * Achievements page header all read those fields directly from `AppOverview`.
  *
  * We patch the *data* rather than the grid's markup (ADR-0009), so Steam's own
- * sorting and date labels work with it and there is no DOM to keep in sync.
+ * sorting, labels and Big Picture carousel work natively and there is no DOM to keep in sync.
  *
  * ## Which fields can actually be written
  *
- * `AppOverview` fields are declared with metadata, and only some are plain
- * observables (from Steam's own bundle):
+ * `AppOverview` (`V extends K` in `sp.js`) declares `mru_index`, `rt_recent_activity_time`,
+ * `minutes_playtime_forever`, `minutes_playtime_last_two_weeks`, and `rt_last_time_played` as
+ * MobX observables; `K` (initial load before Steam upgrades an overview to `V`) holds them as
+ * plain properties, so after mutating an existing overview outside `OnAppOverviewChange` we also
+ * notify `appStore.m_mapApps.data_.get(appid).reportChanged()` so MobX observers re-render.
  *
- *   rt_recent_activity_time:  { observable: true }
- *   rt_last_time_played:      { fnCustomSetter: (e, t) => e.SetLastTimePlayed(t), … }
- *
- * `rt_last_time_played` routes through a custom setter onto the underlying
- * protobuf, so a plain assignment only creates a shadow property that Steam
- * discards on its next sync. It reads back correctly for a moment, which makes
- * this look like it works. We therefore write only the observable fields.
- *
- * Only ever moves a value forward, so nothing we do can make a game look less
- * recently played than Steam already believes.
+ * Capture and last-played timestamps only ever move forward, so nothing we do can make a game look
+ * less recently played than Steam already believes.
  */
+
+interface AppStoreShape {
+  allApps?: Steam.AppOverview[];
+  m_mapApps?: Map<number, Steam.AppOverview> & {
+    data_?: Map<number, { reportChanged?: () => void }>;
+  };
+}
 
 /**
  * Read Steam's app store from the global scope on every access.
@@ -49,8 +61,8 @@ export const deps: SurfaceDeps & {
  * through it silently yields nothing. Reading the global each time is the only
  * reliable route.
  */
-function appStore(): { allApps?: Steam.AppOverview[] } | undefined {
-  return Reflect.get(globalThis, 'appStore') as { allApps?: Steam.AppOverview[] } | undefined;
+function appStore(): AppStoreShape | undefined {
+  return Reflect.get(globalThis, 'appStore') as AppStoreShape | undefined;
 }
 
 /** Same problem, same fix. */
@@ -60,32 +72,26 @@ function collectionStore(): Record<PropertyKey, unknown> | undefined {
     | undefined;
 }
 
+/** Notify MobX observers of `appStore.m_mapApps.get(appid)` (covers non-observable `K` instances at boot). */
+function notifyOverviewChanged(appid: number): void {
+  try {
+    appStore()?.m_mapApps?.data_?.get?.(appid)?.reportChanged?.();
+  } catch {
+    /* ignore: MobX internals are best-effort */
+  }
+}
+
 /**
  * Apply our data to one app overview, if we can improve on what Steam has.
  *
  * @returns true when a value was actually changed.
  */
 function enrich(overview: Steam.AppOverview): boolean {
-  const entry = deps.stats.get(overview.appid);
-  if (!entry || entry.newest <= 0) return false;
-
-  let changed = false;
-
-  // Never move a timestamp backwards - Steam's own value wins when it is more
-  // recent than our newest capture.
-  if ((overview.rt_recent_activity_time ?? 0) < entry.newest) {
-    overview.rt_recent_activity_time = entry.newest;
-    changed = true;
-  }
-  if ((overview.rt_last_time_played_or_installed ?? 0) < entry.newest) {
-    overview.rt_last_time_played_or_installed = entry.newest;
-    changed = true;
-  }
-
-  // NOT rt_last_time_played: it has a custom setter backed by protobuf state
-  // (see the note above) and a plain write does not survive.
-
-  return changed;
+  return applyOverviewEnrichment(
+    overview,
+    deps.stats.get(overview.appid),
+    deps.playtime.of(overview.appid),
+  );
 }
 
 /**
@@ -95,13 +101,6 @@ function enrich(overview: Steam.AppOverview): boolean {
  * written last and survive into the render.
  */
 export async function register(): Promise<VoidFunction | undefined> {
-  // Nothing to contribute: skip the patch entirely rather than adding a
-  // no-op to a hot path.
-  if (deps.stats.size() === 0) {
-    logger.info('No non-Steam captures found; skipping the library grid patch.');
-    return undefined;
-  }
-
   // Created during startup; patching before it exists silently does nothing.
   const store = (await waitFor(collectionStore))!;
 
@@ -158,6 +157,7 @@ export async function register(): Promise<VoidFunction | undefined> {
  * working, which cost real debugging time.
  */
 async function enrichLoadedApps(): Promise<void> {
+  if (!deps.isEnabled('library-home')) return;
   try {
     // Wait for the list to be POPULATED, not merely present. At plugin-load
     // time `appStore` already exists but `allApps` is still empty, so waiting
@@ -170,16 +170,34 @@ async function enrichLoadedApps(): Promise<void> {
 
     let updated = 0;
     for (const app of apps) {
-      if (app?.appid && isShortcutAppId(app.appid) && enrich(app)) updated++;
+      if (app?.appid && isShortcutAppId(app.appid) && enrich(app)) {
+        notifyOverviewChanged(app.appid);
+        updated++;
+      }
     }
 
-    logger.info(`Filled in last-played for ${updated} of ${deps.stats.size()} game(s) with captures.`);
+    logger.info(`Library home enriched ${updated} shortcut(s) (captures=${deps.stats.size()}).`);
   } catch (error) {
     logger.warn('Could not enrich already-loaded apps:', error);
   }
 }
 
-/** Apply the stats again (app/library-stats re-read them after a game quit), so new captures reach the grid. */
-export async function refresh(): Promise<void> {
+/**
+ * Apply capture stats and playtime again (after a game quit, playtime checkpoint, or manual edit).
+ * When `appid` is given, updates that shortcut synchronously and notifies MobX observers.
+ */
+export async function refresh(appid?: number): Promise<void> {
+  if (!deps.isEnabled('library-home')) return;
+  if (typeof appid === 'number') {
+    if (!isShortcutAppId(appid)) return;
+    try {
+      const store = appStore();
+      const app = store?.m_mapApps?.get?.(appid) ?? store?.allApps?.find((a) => a?.appid === appid);
+      if (app && enrich(app)) notifyOverviewChanged(appid);
+    } catch (err) {
+      deps.reportError('library-home', err);
+    }
+    return;
+  }
   await enrichLoadedApps();
 }

@@ -18,16 +18,20 @@ export function ready(): Promise<void> {
     );
 }
 
-export function createLibraryHomeSurface(d: SurfaceDeps & Pick<typeof deps, "stats">): Surface {
+export function createLibraryHomeSurface(d: SurfaceDeps & Pick<typeof deps, "stats" | "playtime">): Surface {
     deps.isEnabled = d.isEnabled;
     deps.reportError = d.reportError;
     deps.stats = d.stats;
+    deps.playtime = d.playtime;
     return {
         id: "library-home",
         touches: [
             "collectionStore.OnAppOverviewChange",
             "AppOverview.rt_recent_activity_time",
             "AppOverview.rt_last_time_played_or_installed",
+            "AppOverview.rt_last_time_played",
+            "AppOverview.minutes_playtime_forever",
+            "AppOverview.minutes_playtime_last_two_weeks",
         ],
         reads: [],
         install() {

@@ -68,6 +68,8 @@ export interface GameEditorDeps {
     metadata: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined, opts?: { userAction?: boolean }): Promise<Part<GameMetadata>> };
     /** app/identity: a game whose page was not opened this session has no identity in its record yet. */
     identity: { ensure(appid: ShortcutId, route: Route): Promise<Part<Identity>> };
+    /** app/media: refresh community content immediately after linking IGDB or ScreenScraper by hand. */
+    media?: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined): Promise<unknown> };
     /** app/steam-store.ts setSteamStoreMapping / clearSteamStore (they re-run identity, metadata and artwork). */
     steamStore: {
         setMapping(appid: number, steamAppid: number, name?: string): Promise<{ mapping?: unknown; error?: string }>;
@@ -176,6 +178,9 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
             if (res.error) return { error: res.error };
             if (res.metadata) {
                 deps.records.update(id, { metadata: { status: "ok", data: res.metadata, source: "igdb" } });
+                if (deps.media) {
+                    void deps.media.ensure(id, deps.routeOf(id), deps.records.get(id)?.identity).catch(() => undefined);
+                }
             }
             return {};
         },
@@ -201,6 +206,9 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
             if (res.error) return { error: res.error };
             if (res.metadata) {
                 deps.records.update(id, { metadata: { status: "ok", data: res.metadata, source: "screenscraper" } });
+                if (deps.media) {
+                    void deps.media.ensure(id, deps.routeOf(id), deps.records.get(id)?.identity).catch(() => undefined);
+                }
             }
             return {};
         },

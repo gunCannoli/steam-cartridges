@@ -671,6 +671,8 @@ function M.link_igdb(s_appid, igdb_id, title, preview)
   meta.linked, meta.custom_override = { source = "igdb", id = tonumber(igdb_id) }, false
   metadata_db.set(s_appid, meta, true)
   require("fresh_policy").touch(s_appid, "metadata", now_ms())
+  pcall(function() require("fresh_policy").forget_part(s_appid, "media") end)
+  pcall(function() require("choices_store").validate_manual(s_appid, { igdb_id = tonumber(igdb_id) }) end)
   return { ok = true, metadata = meta }
 end
 
@@ -686,6 +688,8 @@ function M.link_screenscraper(s_appid, ss_id, title, preview)
   meta.linked, meta.custom_override = { source = "screenscraper", id = tonumber(ss_id) }, false
   metadata_db.set(s_appid, meta, true)
   require("fresh_policy").touch(s_appid, "metadata", now_ms())
+  pcall(function() require("fresh_policy").forget_part(s_appid, "media") end)
+  pcall(function() require("choices_store").validate_manual(s_appid, { ss_id = tonumber(ss_id) }) end)
   return { ok = true, metadata = meta }
 end
 

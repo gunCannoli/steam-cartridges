@@ -7,6 +7,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.6-beta] - 2026-12-15
+
+### Fixed
+
+- **Big Picture Home & Desktop Library playtime for non-Steam games.** Non-Steam shortcuts with recorded playtime no longer show
+  **"Not played"** in Big Picture Mode's Home "Recent Games" carousel, Desktop Library Home / hover cards, Library Grid
+  sort/group by Hours Played, or Achievements page headers. Steam Cartridges now reads Steam's `localconfig.vdf` shortcut
+  playtime (`Playtime` and `Playtime2wks`) at startup so unvisited shortcuts show their playtime right away (even when Track
+  Playtime is off), and updates Steam's library overview live after play sessions, checkpoints, and manual edits in
+  Properties › Cartridge.
+- **IGDB and ScreenScraper community content after linking a game by hand.** Manually linking a game in Properties › Cartridge
+  (IGDB, ScreenScraper, Steam Store, or Achievements) now marks the game as validated in Library Setup and immediately refreshes
+  Community Content. Games that were already linked by hand (even if previously skipped in Library Setup) now fetch community
+  media automatically on open, fall back to stored `igdb_id`/`ss_id` links on disk when missing from the request context, use
+  ScreenScraper's ID lookup first for manually linked games, and invalidate cached media right away when the linked game changes.
+- **Quit check error when `pack_watcher` is absent.** Guarded `CheckUnlocks`'s optional `pack_watcher` cleanup so quitting a game
+  without a watcher module no longer logs an RPC error.
+
 ## [0.8.5-beta] - 2026-12-09
 
 ### Added

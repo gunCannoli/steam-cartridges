@@ -20,9 +20,76 @@ local function need(data, field)
   return data[field]
 end
 
---- { } -> { games = { ["<appid>"] = { minutes, two_weeks, last_played, source } } }
+--- Steam stores non-Steam shortcut playtimes in userdata/<account>/config/localconfig.vdf under signed 32-bit IDs
+--- ("-<n>"). Steam's AppDetails reads them on page open, but AppOverview leaves minutes_playtime_forever at 0, so Big
+--- Picture Home ("Recent Games") and Desktop Library shelves show "Not played" until we backfill them.
+M._localconfig_path = nil -- test override
+local logged_localconfig = false
+
+--- Parse signed 32-bit shortcut blocks from localconfig.vdf text.
+--- Returns { ["<unsigned_appid>"] = { minutes = n, two_weeks = n } }, count.
+local function parse_localconfig(text)
+  local out, count = {}, 0
+  if type(text) ~= "string" or #text == 0 then return out, 0 end
+  for raw_id, block in text:gmatch('"(%-%d+)"%s*(%b{})') do
+    local signed = tonumber(raw_id)
+    if signed and signed >= -2147483648 and signed < 0 then
+      local total = tonumber(block:match('"Playtime"%s*"(%d+)"'))
+      if total and total > 0 then
+        local recent = tonumber(block:match('"Playtime2wks"%s*"(%d+)"')) or 0
+        local unsigned = math.floor(signed + 4294967296)
+        local k = tostring(unsigned)
+        local prev = out[k]
+        if not prev then
+          out[k] = { minutes = math.floor(total), two_weeks = math.floor(recent) }
+          count = count + 1
+        else
+          prev.minutes = math.max(prev.minutes, math.floor(total))
+          prev.two_weeks = math.max(prev.two_weeks, math.floor(recent))
+        end
+      end
+    end
+  end
+  return out, count
+end
+
+local function read_localconfig()
+  local path = M._localconfig_path
+  if not path then
+    local ok, sp = pcall(require, "steam_paths")
+    if ok and type(sp) == "table" and type(sp.resolve) == "function" then
+      local okr, paths = pcall(sp.resolve)
+      if okr and type(paths) == "table" and type(paths.user_root) == "string" then
+        path = platform.join(paths.user_root, "config", "localconfig.vdf")
+      end
+    end
+  end
+  if not path then
+    if not logged_localconfig then
+      logged_localconfig = true
+      plog("localconfig.vdf: found=no (no resolved user folder)")
+    end
+    return {}
+  end
+  local text = utils.read_file(path)
+  if type(text) ~= "string" or #text == 0 then
+    if not logged_localconfig then
+      logged_localconfig = true
+      plog("localconfig.vdf: found=no")
+    end
+    return {}
+  end
+  local out, count = parse_localconfig(text)
+  if not logged_localconfig then
+    logged_localconfig = true
+    plog(string.format("localconfig.vdf: found=yes, shortcuts_with_playtime=%d", count))
+  end
+  return out
+end
+
+--- { } -> { games = { ["<appid>"] = { minutes, two_weeks, last_played, source } }, steam = { ["<appid>"] = { minutes, two_weeks } } }
 M.GetPlaytimes = method("GetPlaytimes", function(_)
-  return { games = store.all() }
+  return { games = store.all(), steam = read_localconfig() }
 end)
 
 --- { appid, started, ended } -> { playtime } ; the same `started` again updates that session.
@@ -200,5 +267,6 @@ end)
 
 M._nsp_totals = nsp_totals
 M._valid_utf8 = valid_utf8
+M._parse_localconfig = parse_localconfig
 
 return M

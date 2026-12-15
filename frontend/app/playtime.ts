@@ -8,6 +8,17 @@ import type { PlaytimeEntry } from "../kernel/record";
 /** How often a running game's session is saved. */
 export const CHECKPOINT_MS = 5 * 60 * 1000;
 
+export interface SteamLocalPlaytime {
+    minutes: number;
+    two_weeks: number;
+}
+
+export interface OverviewPlaytime {
+    minutes: number;
+    two_weeks: number;
+    last_played: number;
+}
+
 export interface PlaytimeDeps {
     /** Track Playtime is on (the setting, and the feature's kill switch). */
     enabled(): boolean;
@@ -15,20 +26,26 @@ export interface PlaytimeDeps {
     now(): number;
     every(ms: number, fn: () => void): () => void;
     load(): Promise<Record<string, PlaytimeEntry> | undefined>;
+    /** Steam's localconfig.vdf shortcut playtimes (read-only; optional for tests). */
+    loadSteam?(): Promise<Record<string, SteamLocalPlaytime> | undefined>;
     record(appid: number, started: number, ended: number): Promise<PlaytimeEntry | undefined>;
     set(appid: number, minutes: number): Promise<PlaytimeEntry | undefined>;
     seed(items: { appid: number; minutes: number; last_played: number; source: string }[]): Promise<number>;
     /** Steam's own count per shortcut, and the names (sensors/playtime). */
     steamCounts(): { appid: number; name: string; minutes: number; lastPlayed: number }[];
-    /** A game's total changed: the play bar re-renders. */
+    /** A game's total changed: the play bar and library-home re-render. */
     changed(appid: number): void;
     log(message: string): void;
 }
 
 export interface Playtime {
+    /** Read playtime.json and localconfig.vdf once (read-only, safe at boot before stores settle). */
+    preload(): Promise<void>;
     /** Load the totals and seed the games Steam has a count for that we do not (call once Steam's stores are up). */
     start(): Promise<void>;
     of(appid: number): PlaytimeEntry | undefined;
+    /** Playtime for AppOverview (Big Picture Home, Desktop Library Home/grid): tracked when on, else Steam's localconfig.vdf. */
+    overviewOf(appid: number): OverviewPlaytime | undefined;
     launched(appid: number): void;
     quit(appid: number): Promise<void>;
     /** Set a game's total by hand (Properties > Cartridge). */
@@ -50,6 +67,7 @@ export interface Playtime {
 
 export function createPlaytime(d: PlaytimeDeps): Playtime {
     const totals = new Map<number, PlaytimeEntry>();
+    const steamLocal = new Map<number, SteamLocalPlaytime>();
     /** Running games: appid -> session start (unix seconds). */
     const sessions = new Map<number, number>();
     let stopCheckpoint: (() => void) | undefined;
@@ -84,19 +102,46 @@ export function createPlaytime(d: PlaytimeDeps): Playtime {
 
     async function reload(): Promise<void> {
         const all = (await d.load()) ?? {};
+        const steam = d.loadSteam ? await d.loadSteam() : undefined;
         loaded = true;
         totals.clear();
         for (const [k, e] of Object.entries(all)) if (e) totals.set(Number(k), e);
+        if (steam) {
+            steamLocal.clear();
+            for (const [k, s] of Object.entries(steam)) {
+                const rawM = Number(s?.minutes);
+                const rawW = Number(s?.two_weeks);
+                const m = Number.isFinite(rawM) && rawM > 0 ? Math.floor(rawM) : 0;
+                const w = Number.isFinite(rawW) && rawW > 0 ? Math.floor(rawW) : 0;
+                if (m > 0) steamLocal.set(Number(k), { minutes: m, two_weeks: w });
+            }
+        }
     }
 
     return {
+        async preload() {
+            await reload();
+        },
         async start() {
             await reload();
-            // Steam's own count seeds a game we do not track yet: turning tracking on never shows less than Steam did.
-            const seeds = d
-                .steamCounts()
-                .filter((s) => s.minutes > 0 && !totals.has(s.appid))
-                .map((s) => ({ appid: s.appid, minutes: s.minutes, last_played: s.lastPlayed, source: "steam" }));
+            // Steam's own count (live stores + localconfig.vdf) seeds a game we do not track yet: turning tracking on never shows less than Steam did.
+            const byId = new Map<number, { minutes: number; last_played: number }>();
+            for (const [appid, s] of steamLocal) {
+                if (s.minutes > 0) byId.set(appid, { minutes: s.minutes, last_played: 0 });
+            }
+            for (const s of d.steamCounts()) {
+                if (s.minutes <= 0 && s.lastPlayed <= 0) continue;
+                const prev = byId.get(s.appid);
+                const minutes = Math.max(prev?.minutes ?? 0, s.minutes);
+                const last_played = Math.max(prev?.last_played ?? 0, s.lastPlayed);
+                if (minutes > 0) byId.set(s.appid, { minutes, last_played });
+            }
+            const seeds: { appid: number; minutes: number; last_played: number; source: string }[] = [];
+            for (const [appid, v] of byId) {
+                if (v.minutes > 0 && !totals.has(appid)) {
+                    seeds.push({ appid, minutes: v.minutes, last_played: v.last_played, source: "steam" });
+                }
+            }
             if (seeds.length) {
                 const added = await d.seed(seeds);
                 if (added) {
@@ -104,9 +149,27 @@ export function createPlaytime(d: PlaytimeDeps): Playtime {
                     await reload();
                 }
             }
-            for (const appid of totals.keys()) d.changed(appid);
+            const notify = new Set<number>([...totals.keys(), ...steamLocal.keys()]);
+            for (const appid of notify) d.changed(appid);
         },
         of: (appid) => (d.enabled() ? totals.get(appid) : undefined),
+        overviewOf(appid) {
+            const s = steamLocal.get(appid);
+            if (d.enabled()) {
+                const e = totals.get(appid);
+                if (e) {
+                    const twoWeeks =
+                        e.two_weeks > 0
+                            ? e.two_weeks
+                            : s && (e.source === "steam" || e.minutes === s.minutes)
+                              ? Math.min(e.minutes, s.two_weeks)
+                              : 0;
+                    return { minutes: e.minutes, two_weeks: twoWeeks, last_played: e.last_played };
+                }
+            }
+            if (s && s.minutes > 0) return { minutes: s.minutes, two_weeks: s.two_weeks, last_played: 0 };
+            return undefined;
+        },
         launched(appid) {
             if (!d.enabled() || sessions.has(appid)) return;
             sessions.set(appid, d.now());

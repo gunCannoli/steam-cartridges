@@ -248,6 +248,8 @@ export interface FreshContext {
     deferSave?: boolean;
     /** Media only (features plan F2): the IGDB game Game Info shows; IGDB media is asked by this id, never by title. */
     igdb_id?: number;
+    /** Media only: the ScreenScraper game id when linked by hand or stored in metadata. */
+    ss_id?: number;
     /** Media only (ADR-0051): setting mediaCacheDays; more than 0 counts this page open for the disk cache. */
     cacheDays?: number;
 }
@@ -464,9 +466,9 @@ export const backend = {
         }
         return { records };
     },
-    /** Every non-Steam game's playtime (playtime_store.lua, its own file: no metadata refresh touches it). */
-    getPlaytimes(): Promise<{ games?: Record<string, PlaytimeEntry>; error?: string }> {
-        return call<{ games?: Record<string, PlaytimeEntry>; error?: string }>("GetPlaytimes", {});
+    /** Every non-Steam game's playtime (playtime_store.lua, its own file: no metadata refresh touches it), plus Steam's localconfig.vdf shortcut counts. */
+    getPlaytimes(): Promise<{ games?: Record<string, PlaytimeEntry>; steam?: Record<string, { minutes: number; two_weeks: number }>; error?: string }> {
+        return call<{ games?: Record<string, PlaytimeEntry>; steam?: Record<string, { minutes: number; two_weeks: number }>; error?: string }>("GetPlaytimes", {});
     },
     /** A session of a non-Steam game (unix seconds); the same `started` again updates its end (checkpoint, then quit). */
     recordPlaySession(appid: number, started: number, ended: number): Promise<{ playtime?: PlaytimeEntry; error?: string }> {

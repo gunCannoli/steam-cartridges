@@ -62,6 +62,19 @@ RPC.EnsureFresh = method("EnsureFresh", function(data)
     local pushed = provided_store.get(appid)
     may_fetch = type(pushed) == "table" and pushed.fill ~= false
   end
+  -- Fallback for games already manually linked by hand (IGDB, ScreenScraper, or manual Steam mapping) before manual links
+  -- recorded a validated choice in choices_store: the user explicitly chose the game, so let it fetch its media and updates.
+  if not may_fetch then
+    local ok_m, rec = pcall(function() return require("web_metadata_db").get(appid) end)
+    if ok_m and type(rec) == "table" and type(rec.linked) == "table" and rec.linked.source and rec.linked.id then
+      may_fetch = true
+    else
+      local ok_s, entry = pcall(function() return require("steam_store_store").get(appid) end)
+      if ok_s and type(entry) == "table" and type(entry.mapping) == "table" and entry.mapping.source == "manual" then
+        may_fetch = true
+      end
+    end
+  end
   if not gate_open or not may_fetch then ctx.noNetwork = true end
   if gate_open and not may_fetch and data.context and data.context.noNetwork ~= true and not unconfirmed_logged[appid] then
     unconfirmed_logged[appid] = true
@@ -373,7 +386,12 @@ end)
 RPC.SetAchievementSource = method("SetAchievementSource", function(data)
   local appid = need(data, "appid")
   if not is_shortcut(appid) then return { error = "not a shortcut" } end
-  return ach().set_source(tonumber(appid), need(data, "source"), data.target)
+  local source = need(data, "source")
+  local res = ach().set_source(tonumber(appid), source, data.target)
+  if type(res) == "table" and res.ok and source ~= "none" then
+    pcall(function() require("choices_store").validate_manual(tonumber(appid), { achievements = source }) end)
+  end
+  return res
 end, { user_action = true })
 
 --- { appid, target }: what a RetroAchievements link would give (title, console, total, hash_status), nothing saved (ADR-0122).
