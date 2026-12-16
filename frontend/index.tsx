@@ -254,6 +254,8 @@ const metadata = createMetadata({
     allowWeb: (appid, userAction) => setting("services").igdbEnabled !== false && (userAction === true || routing.serviceAllowed("igdb", appid)),
     allowScreenscraper: (appid, userAction) =>
         setting("services").screenscraperEnabled !== false && (userAction === true || routing.serviceAllowed("screenscraper", appid)),
+    allowVndb: (appid, userAction) =>
+        setting("services").vndbEnabled === true && (userAction === true || routing.serviceAllowed("vndb", appid)),
     controller: (appid) => ({
         inferred: controller.inferredFor(appid),
         defaultFull: setting("defaultFullController"),
@@ -298,6 +300,7 @@ const artwork = createArtwork({
         return res?.base64 && res.ext ? { base64: res.base64, ext: res.ext } : null;
     },
     allowSgdb: (appid) => setting("services").steamgriddbEnabled !== false && routing.serviceAllowed("steamgriddb", appid),
+    allowVndb: (appid) => setting("services").vndbEnabled === true && routing.serviceAllowed("vndb", appid),
     now: () => Date.now(),
 });
 
@@ -312,6 +315,7 @@ const media = createMedia({
     titleOf: (appid) => shortcutTitle(appid),
     allowWeb: (appid) => setting("services").igdbEnabled !== false && routing.serviceAllowed("igdb", appid),
     allowScreenscraper: (appid) => setting("services").screenscraperEnabled !== false && routing.mediaServiceAllowed("screenscraper", appid),
+    allowVndb: (appid) => setting("services").vndbEnabled === true && routing.serviceAllowed("vndb", appid),
     toggles: () => ({
         trailers: setting("communityShowTrailers") === true,
         artworks: setting("communityShowArtworks") === true,
@@ -371,6 +375,7 @@ const gameEditor = createGameEditor({
     metadata,
     identity,
     media,
+    artwork,
     steamStore,
 });
 
@@ -426,6 +431,7 @@ const ingest = createIngest({
     owned: ownedCandidates,
     allowWeb: (appid) => setting("services").igdbEnabled !== false && routing.serviceAllowed("igdb", appid),
     allowScreenscraper: (appid) => setting("services").screenscraperEnabled !== false && routing.serviceAllowed("screenscraper", appid),
+    allowVndb: (appid) => setting("services").vndbEnabled === true && routing.serviceAllowed("vndb", appid),
     hardcore: () => setting("raHardcoreMode"),
     report: (message) => backend.logEvent("sync", message),
     collectionsOf: (appid) => routing.collectionsOf(appid),

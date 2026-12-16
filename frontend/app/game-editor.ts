@@ -4,7 +4,7 @@
 import type { ShortcutId } from "../kernel/appid";
 import { toShortcutId } from "../kernel/appid.ts";
 import type { GameMetadata, Identity, Part, RecordStore, Route } from "../kernel/record";
-import type { backend as Backend, IgdbCandidate, StoreCandidate, StoreMapping } from "../ports/backend";
+import type { backend as Backend, IgdbCandidate, StoreCandidate, StoreMapping, VndbCandidate } from "../ports/backend";
 import { applyDraft, type MetadataDraft } from "../domain/metadata-edit.ts";
 import { asList } from "../kernel/lists.ts";
 
@@ -31,8 +31,8 @@ export interface EditorSnapshot {
     hasMetadata: boolean;
     /** A manual edit is stored (Revert is available). */
     custom: boolean;
-    /** The IGDB or ScreenScraper game the Game Info is linked to (ADR-0087; Revert unlinks it), or null. */
-    linked: { source: "igdb" | "screenscraper"; id: number } | null;
+    /** The IGDB, ScreenScraper, or VNDB entry the Game Info is linked to (ADR-0087; Revert unlinks it), or null. */
+    linked: { source: "igdb" | "screenscraper" | "vndb"; id: number } | null;
     /** The manual or automatic Steam link, or null. */
     link: StoreMapping | null;
     /** Native appids the user chose "never suggest again" for. */
@@ -57,12 +57,17 @@ export interface GameEditor {
     linkScreenscraper(appid: number, ssId: number, title?: string): Promise<{ error?: string }>;
     /** The ScreenScraper game of an id, not saved. */
     previewScreenscraper(appid: number, ssId: number): Promise<{ game?: LinkPreview; error?: string }>;
+    linkVndb(appid: number, vndbId: number, title?: string): Promise<{ error?: string }>;
+    /** The VNDB visual novels a title finds, not saved. */
+    searchVndb(title: string): Promise<{ candidates: VndbCandidate[]; error?: string }>;
+    /** The VNDB visual novel of an id, not saved. */
+    previewVndb(appid: number, vndbId: number): Promise<{ game?: LinkPreview; error?: string }>;
     /** Forgets what the plugin fetched or learned about one game; the session's copies go too. Throws on a backend error. */
     deleteMetadata(appid: number): Promise<void>;
 }
 
 export interface GameEditorDeps {
-    backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "igdbSearch" | "screenscraperLink" | "deleteGameMetadata" | "logEvent">;
+    backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "igdbSearch" | "screenscraperLink" | "vndbLink" | "vndbSearch" | "deleteGameMetadata" | "logEvent">;
     records: RecordStore;
     ensureBase(appid: ShortcutId): void;
     titleOf(appid: number): string | undefined;
@@ -70,8 +75,10 @@ export interface GameEditorDeps {
     metadata: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined, opts?: { userAction?: boolean }): Promise<Part<GameMetadata>> };
     /** app/identity: a game whose page was not opened this session has no identity in its record yet. */
     identity: { ensure(appid: ShortcutId, route: Route): Promise<Part<Identity>> };
-    /** app/media: refresh community content immediately after linking IGDB or ScreenScraper by hand. */
+    /** app/media: refresh community content immediately after linking IGDB, ScreenScraper, or VNDB by hand. */
     media?: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined): Promise<unknown> };
+    /** app/artwork: refresh artwork immediately after linking VNDB by hand. */
+    artwork?: { invalidate(appid: ShortcutId): void; ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined): Promise<unknown> };
     /** app/steam-store.ts setSteamStoreMapping / clearSteamStore (they re-run identity, metadata and artwork). */
     steamStore: {
         setMapping(appid: number, steamAppid: number, name?: string): Promise<{ mapping?: unknown; error?: string }>;
@@ -218,6 +225,38 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
                 }
             }
             return {};
+        },
+
+        async linkVndb(appid, vndbId, title) {
+            const id = shortcut(appid);
+            deps.ensureBase(id);
+            const res = await deps.backend.vndbLink(id, vndbId, title ?? deps.titleOf(id));
+            if (res.error) return { error: res.error };
+            if (res.metadata) {
+                deps.records.update(id, { metadata: { status: "ok", data: res.metadata, source: "vndb" } });
+                const route = deps.routeOf(id);
+                const identityPart = deps.records.get(id)?.identity;
+                if (deps.media) {
+                    void deps.media.ensure(id, route, identityPart).catch(() => undefined);
+                }
+                if (deps.artwork) {
+                    deps.artwork.invalidate(id);
+                    void deps.artwork.ensure(id, route, identityPart).catch(() => undefined);
+                }
+            }
+            return {};
+        },
+
+        async searchVndb(title) {
+            const res = await deps.backend.vndbSearch(title);
+            return { candidates: asList<VndbCandidate>(res.candidates), error: res.error };
+        },
+
+        async previewVndb(appid, vndbId) {
+            const id = shortcut(appid);
+            const res = await deps.backend.vndbLink(id, vndbId, deps.titleOf(id), true);
+            if (res.error || !res.metadata) return { error: res.error ?? "No VNDB entry has this id." };
+            return { game: previewOf(res.metadata) };
         },
 
         async deleteMetadata(appid) {

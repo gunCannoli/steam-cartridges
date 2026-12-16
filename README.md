@@ -12,10 +12,10 @@ own components, on the desktop **and** in Big Picture.
 - **Steam's own app page for any non-Steam game:** hero and capsule art, the Play bar with last played and play time,
   the Game Info tab (description, developer, publisher, franchise, release date, category badges), and the
   Post-Game Summary and Recordings and Screenshots built from the captures Steam already took.
-- **Game Info from the best source available:** a Steam Store match first, then IGDB or ScreenScraper, and your own
+- **Game Info from the best source available:** a Steam Store match first, then IGDB, ScreenScraper, or VNDB (for visual novels), and your own
   edits always win. Edit any game by hand with Manual Edit.
 - **Artwork:** a Steam match brings the native portrait, hero, logo and wide art; games without one get artwork and a
-  proper library icon from SteamGridDB.
+  proper library icon from SteamGridDB, with VNDB covers and screenshots as a fallback for visual novels.
 - **Your store games in Steam:** the games Xbox, GOG, Ubisoft Connect, Battle.net and the EA app
   installed are added as ready-to-launch shortcuts, with no sign-in.
 - **Achievements for non-Steam games:** RetroAchievements for ROMs (hashed locally, no extra tools); RPCS3, shadPS4,
@@ -26,7 +26,7 @@ own components, on the desktop **and** in Big Picture.
 - **Achievement packs:** give any other game achievements with one short file: the program, where the game writes its
   achievements, and the list. No plugin update needed; the plugin reads the game's file whatever its layout. Some packs
   come included and work as they are (Dusklight), and Manual Edit can give any game a pack. How: [Achievement-Packs.md](Achievement-Packs.md).
-- **Community tab content:** trailers, artwork and game manuals (with a ScreenScraper account) as cards in the
+- **Community tab content:** trailers, artwork and game manuals (with IGDB, ScreenScraper and VNDB) as cards in the
   Community section.
 - **Nothing is rebuilt:** the plugin restores the sections Steam hides from shortcuts and feeds Steam's own stores, so
   it looks, navigates and feels like the real thing, controller included.
@@ -45,6 +45,7 @@ Add the ones you want in Settings › Steam Cartridges › **Add source**.
 | Steam Store Mirror | For a PC game that is also on Steam: Steam's own Game Info and artwork | Nothing |
 | IGDB | Game Info, trailers, artwork | A free Twitch developer app (Client ID and Secret) |
 | ScreenScraper | Game Info, screenshots, artwork and manuals for console and retro games | A screenscraper.fr account |
+| VNDB | Game Info, covers, screenshots and tags for visual novels ([details](VNDB.md)) | Nothing (no API key needed) |
 | SteamGridDB | Artwork and an icon for games with no Steam match (empty slots only) | A free API key |
 
 **Store game sources: your installed games, added to Steam**
@@ -105,7 +106,7 @@ captures Steam already has. The rest is in Steam's Millennium settings under **S
   keeps showing). You need at least one source on and at least one rule (**Scan only these** or **Exclude these**; with
   no rule the plugin scans nothing). Full walkthrough: [Onboarding.md](Onboarding.md).
 - **Game sources and achievements:** add them with **Add source** (what each one adds: [Sources](#sources)). Game
-  Info and artwork from the web need at least one of IGDB, ScreenScraper or SteamGridDB.
+  Info and artwork from the web need at least one of IGDB, ScreenScraper, VNDB or SteamGridDB.
 - **Achievements:** RetroAchievements finds a game by the hash of its ROM or disc, so the shortcut has to launch a file
   RetroAchievements knows. Steam's own achievements are a list only and cannot be unlocked in a custom game, so the Steam
   Store Mirror is not an achievements source.
@@ -113,14 +114,14 @@ captures Steam already has. The rest is in Steam's Millennium settings under **S
   **Exclude these**, by collection or game; an **Advanced rule** covers a specific case (one service, a title, a regex). All of
   them start from **Add rule**.
   Once a game is in scope it is looked up by what its shortcut runs:
-  - **Emulators and ROMs** (RetroArch, DuckStation, PCSX2, ...): Game Info from IGDB, then ScreenScraper.
-  - **PC games:** a match to the same game on Steam first (Steam's own Game Info and artwork), else IGDB.
+  - **Emulators and ROMs** (RetroArch, DuckStation, PCSX2, ...): Game Info from IGDB, then ScreenScraper, then VNDB.
+  - **PC games:** a match to the same game on Steam first (Steam's own Game Info and artwork), else IGDB, ScreenScraper, or VNDB.
 - **Advanced rules** include or exclude games from a
-  service (Steam Store Mirror, IGDB, ScreenScraper, SteamGridDB, RetroAchievements, Console Emulators) by **collection**,
+  service (Steam Store Mirror, IGDB, ScreenScraper, VNDB, SteamGridDB, RetroAchievements, Console Emulators) by **collection**,
   **game title** or a **regex pattern**. **Scan only these** leaves out every game it does not match.
 - **Manual Edit** (Library Analytics): every game full screen. **Show** lists any Analytics group (metadata, achievements, ignored, issues), with counts, so you can work through each group; the games missing
-  Game Info, controller support or achievements, with what they miss tinted red; fill it in, link the right Steam, IGDB
-  ScreenScraper or RetroAchievements entry, mark a game as having **No achievements**, or **Ignore issues**. Your own Game Info for a
+  Game Info, controller support or achievements, with what they miss tinted red; fill it in, link the right Steam, IGDB,
+  ScreenScraper, VNDB or RetroAchievements entry, mark a game as having **No achievements**, or **Ignore issues**. Your own Game Info for a
   game always wins.
 
 **Your artwork stays yours.** A portrait, hero, logo, wide capsule or icon you set yourself in Steam is never replaced:
@@ -158,7 +159,7 @@ On Linux that is `<your Steam folder>/millennium/config/steam-cartridges/steam-c
 `~/.local/share/Steam/millennium/config/steam-cartridges/steam-cartridges.log` (or under `~/.steam/steam/`). It is **not** in
 Millennium's own folders (`~/.config/millennium`, `~/.local/share/millennium`); Millennium keeps no log folder there. Its first
 line `[startup]` names your OS and this exact folder.
-It lists what the plugin did and what each service (IGDB, ScreenScraper, RetroAchievements, SteamGridDB) answered.
+It lists what the plugin did and what each service (IGDB, ScreenScraper, VNDB, RetroAchievements, SteamGridDB) answered.
 Passwords, keys, tokens and your user name (Windows or Linux) are removed before anything is written.
 
 ## Support

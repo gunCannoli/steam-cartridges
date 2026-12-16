@@ -8,7 +8,7 @@ export interface SourceInputs {
     link?: unknown;
     /** An IGDB or ScreenScraper game linked by hand, or null. */
     linked?: unknown;
-    metadata?: { igdb_id?: unknown; ss_id?: unknown; steam_appid?: unknown; matched_title?: unknown };
+    metadata?: { igdb_id?: unknown; ss_id?: unknown; vndb_id?: unknown; steam_appid?: unknown; matched_title?: unknown };
 }
 
 function set(v: unknown): boolean {
@@ -18,5 +18,5 @@ function set(v: unknown): boolean {
 /** `storeLinked`: a store game (Xbox, GOG, ...) is linked to the shortcut. Any one of these is a source. */
 export function hasGameSource(i: SourceInputs, storeLinked: boolean): boolean {
     const m = i.metadata ?? {};
-    return !!i.link || !!i.linked || storeLinked || set(m.igdb_id) || set(m.ss_id) || set(m.steam_appid);
+    return !!i.link || !!i.linked || storeLinked || set(m.igdb_id) || set(m.ss_id) || set(m.vndb_id) || set(m.steam_appid);
 }

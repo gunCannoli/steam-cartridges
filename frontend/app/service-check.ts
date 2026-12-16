@@ -3,7 +3,7 @@
 // never came back left the window on "Checking the account..." for good (a RetroAchievements report, 2026-11-27).
 import type { backend as Backend } from "../ports/backend";
 
-export type Service = "igdb" | "screenscraper" | "steamgriddb" | "retroachievements";
+export type Service = "igdb" | "screenscraper" | "steamgriddb" | "retroachievements" | "vndb";
 
 /** How long the save and the check may take together before the window gives up and offers Retry. */
 export const CHECK_TIMEOUT_MS = 60_000;

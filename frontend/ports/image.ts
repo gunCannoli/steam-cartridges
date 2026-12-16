@@ -29,11 +29,11 @@ export async function fetchImage(url: string, forcePng = false): Promise<{ base6
     // Right after Steam starts the network may not be up yet ("Failed to fetch" for a store's art, fine a minute later): two
     // more tries, spaced out, before giving up.
     for (const wait of [3000, 8000]) {
-        if (blob || url.includes('steamgriddb.com')) break;
+        if (blob || url.includes('steamgriddb.com') || url.includes('t.vndb.org')) break;
         await new Promise((r) => setTimeout(r, wait));
         blob = await attempt(url);
     }
-    if (!blob && url.includes('steamgriddb.com')) blob = await attempt('https://wsrv.nl/?url=' + url.replace(/^https?:\/\//, '') + (forcePng ? '&output=png' : ''));
+    if (!blob && (url.includes('steamgriddb.com') || url.includes('t.vndb.org'))) blob = await attempt('https://wsrv.nl/?url=' + url.replace(/^https?:\/\//, '') + (forcePng ? '&output=png' : ''));
     if (!blob) return null;
     const found = blob;
     const base64 = await new Promise<string | null>((resolve) => {

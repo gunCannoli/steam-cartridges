@@ -44,6 +44,7 @@ const VALIDATORS: { [K in SettingKey]: (raw: unknown) => Settings[K] } = {
             steamStoreEnabled: r.steamStoreEnabled === true,
             screenscraperEnabled: r.screenscraperEnabled === true,
             igdbEnabled: r.igdbEnabled === true,
+            vndbEnabled: r.vndbEnabled === true,
             steamgriddbEnabled: r.steamgriddbEnabled === true,
             retroachievementsEnabled: r.retroachievementsEnabled === true,
             emulatorsEnabled: emu,

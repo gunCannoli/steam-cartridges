@@ -330,9 +330,9 @@ export function GamesStep({
         const p = chosen?.proposal;
         // A proposal stored before it carried the game's facts is looked up again once (the Steam details, IGDB,
         // ScreenScraper or the RetroAchievements set).
-        const steamThin = p?.steam_appid !== undefined && p?.igdb_id === undefined && p?.ss_id === undefined && (p?.year === undefined || p?.developers === undefined);
+        const steamThin = p?.steam_appid !== undefined && p?.igdb_id === undefined && p?.ss_id === undefined && p?.vndb_id === undefined && (p?.year === undefined || p?.developers === undefined);
         const otherThin =
-            p !== undefined && p !== null && p.genres === undefined && p.developers === undefined && (p.igdb_id !== undefined || p.ss_id !== undefined || p.ra_game_id !== undefined);
+            p !== undefined && p !== null && p.genres === undefined && p.developers === undefined && (p.igdb_id !== undefined || p.ss_id !== undefined || p.vndb_id !== undefined || p.ra_game_id !== undefined);
         if (!chosen || askOf(chosen) !== "answer" || !p || (!steamThin && !otherThin)) return;
         if (refreshed.current.has(chosen.appid)) return;
         refreshed.current.add(chosen.appid);
@@ -809,7 +809,7 @@ function GameCard({
     const signals = (row.signals as string[] | undefined) ?? [];
     const found = proposalLines(row.proposal);
     // A Steam-only proposal: Game Info, artwork and community come from Steam's own data, not from a fetch.
-    const steamMirror = row.proposal?.steam_appid !== undefined && row.proposal?.igdb_id === undefined && row.proposal?.ss_id === undefined;
+    const steamMirror = row.proposal?.steam_appid !== undefined && row.proposal?.igdb_id === undefined && row.proposal?.ss_id === undefined && row.proposal?.vndb_id === undefined;
     const details = gameFacts(row);
     const header = [statusLabel(row), row.platform_name ?? inferredPlatform(row.proposal) ?? (ask === "detect" ? undefined : "platform unknown")].filter(Boolean).join(" · ");
 

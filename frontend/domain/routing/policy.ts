@@ -208,6 +208,7 @@ export type ServiceTarget =
     | 'steam_store'
     | 'screenscraper'
     | 'igdb'
+    | 'vndb'
     | 'steamgriddb'
     | 'retroachievements'
     | 'console_emulators'
@@ -264,14 +265,14 @@ export function isServiceAllowedByAutoMode(
 
     if (category === 'retroarch') {
         if (svc === 'retroachievements') return true;
-        if (svc === 'screenscraper' || svc === 'igdb' || svc === 'steamgriddb') return true;
+        if (svc === 'screenscraper' || svc === 'igdb' || svc === 'vndb' || svc === 'steamgriddb') return true;
         if (svc === 'steam_store' || svc === 'console_emulators' || svc === 'rpcs3') return false;
         return true;
     }
 
     if (category === 'console_emulator') {
         if (svc === 'console_emulators' || svc === 'rpcs3') return true;
-        if (svc === 'screenscraper' || svc === 'igdb' || svc === 'steamgriddb') return true;
+        if (svc === 'screenscraper' || svc === 'igdb' || svc === 'vndb' || svc === 'steamgriddb') return true;
         if (svc === 'retroachievements') return true;
         if (svc === 'steam_store') return false;
         return true;
@@ -279,7 +280,7 @@ export function isServiceAllowedByAutoMode(
 
     if (category === 'pc') {
         if (svc === 'steam_store') return true;
-        if (svc === 'igdb' || svc === 'steamgriddb') return true;
+        if (svc === 'igdb' || svc === 'vndb' || svc === 'steamgriddb') return true;
         if (svc === 'screenscraper' || svc === 'retroachievements' || svc === 'console_emulators' || svc === 'rpcs3') return false;
         return true;
     }

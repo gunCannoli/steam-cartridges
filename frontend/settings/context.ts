@@ -4,7 +4,7 @@
 import type { AutoRoutingProfile, ServiceTarget } from '../domain/routing/policy';
 import type { MetadataDraft } from '../domain/metadata-edit';
 import type { GameMetadata, PlaytimeEntry, SyncProgress } from '../kernel/record';
-import type { IgdbCandidate, SetupAnswer, SetupGame, SetupPlatform, StoreCandidate, StoreMapping } from '../ports/backend';
+import type { IgdbCandidate, SetupAnswer, SetupGame, SetupPlatform, StoreCandidate, StoreMapping, VndbCandidate } from '../ports/backend';
 import type { ReactElement } from 'react';
 
 /** Structural copy of app/game-editor.ts LinkPreview (settings never import app/). */
@@ -20,7 +20,7 @@ export interface EditorSnapshot {
     metadata: GameMetadata;
     hasMetadata: boolean;
     custom: boolean;
-    linked: { source: 'igdb' | 'screenscraper'; id: number } | null;
+    linked: { source: 'igdb' | 'screenscraper' | 'vndb'; id: number } | null;
     link: StoreMapping | null;
     rejected: number[];
 }
@@ -108,6 +108,9 @@ export interface PanelContext {
         previewIgdb(appid: number, igdbId: number): Promise<{ game?: LinkPreview; error?: string }>;
         linkScreenscraper(appid: number, ssId: number, title?: string): Promise<{ error?: string }>;
         previewScreenscraper(appid: number, ssId: number): Promise<{ game?: LinkPreview; error?: string }>;
+        linkVndb(appid: number, vndbId: number, title?: string): Promise<{ error?: string }>;
+        searchVndb(title: string): Promise<{ candidates: VndbCandidate[]; error?: string }>;
+        previewVndb(appid: number, vndbId: number): Promise<{ game?: LinkPreview; error?: string }>;
         /** Forgets what the plugin fetched or learned about one game; the session's copies go too. */
         deleteMetadata(appid: number): Promise<void>;
     };
@@ -117,7 +120,7 @@ export interface PanelContext {
     };
 }
 
-export type AccountService = 'igdb' | 'screenscraper' | 'steamgriddb' | 'retroachievements';
+export type AccountService = 'igdb' | 'screenscraper' | 'steamgriddb' | 'retroachievements' | 'vndb';
 
 /** Structural copy of app/service-check.ts CheckResult. `failure`: refused (Retry will not help), or timeout, busy, offline, server, error. */
 export interface AccountCheck {
@@ -178,6 +181,9 @@ const INERT: PanelContext = {
         searchIgdb: async () => ({ candidates: [], error: 'not ready' }),
         previewIgdb: async () => ({ error: 'not ready' }),
         previewScreenscraper: async () => ({ error: 'not ready' }),
+        linkVndb: async () => ({ error: 'not ready' }),
+        searchVndb: async () => ({ candidates: [], error: 'not ready' }),
+        previewVndb: async () => ({ error: 'not ready' }),
         deleteMetadata: async () => {},
     },
     accounts: { check: async () => ({ ok: false, failure: 'error', message: 'Not ready yet, try again.' }) },

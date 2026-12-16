@@ -96,6 +96,7 @@ export function StepIntro({
                             <Item label="SteamGridDB">Artwork and icons, fetched automatically. Needs a free key.</Item>
                             <Item label="ScreenScraper">Game Info, screenshots and manuals; great for retro games. Needs an account.</Item>
                             <Item label="IGDB">Game Info, trailers and artwork; great for retro games. Needs a Twitch Client ID and Secret.</Item>
+                            <Item label="VNDB">Game Info, covers and screenshots for visual novels. No key needed.</Item>
                             <div style={TEXT}>You can change this any time in Settings › Game sources.</div>
                         </>
                     )}

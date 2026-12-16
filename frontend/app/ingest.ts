@@ -32,6 +32,7 @@ export interface IngestDeps {
     owned(): OwnedCandidate[];
     allowWeb(appid: ShortcutId): boolean;
     allowScreenscraper(appid: ShortcutId): boolean;
+    allowVndb?(appid: ShortcutId): boolean;
     hardcore(): boolean;
     /** Polite pause between shortcuts (300 ms). */
     sleep(ms: number): Promise<void>;
@@ -71,7 +72,7 @@ const PAUSE_MS = 100;
 const BACKGROUND = { lane: "background" } as const;
 
 /** Sources whose pause should stop a run (sgdb is not used here). */
-const RELEVANT_SOURCES = ["steam-store", "igdb", "screenscraper", "steam-web", "retroachievements"];
+const RELEVANT_SOURCES = ["steam-store", "igdb", "screenscraper", "vndb", "steam-web", "retroachievements"];
 
 /** Seconds (epoch) until which a relevant source stays paused, or 0. */
 function pausedUntil(res: { paused?: Record<string, number> } | undefined): number {
@@ -146,6 +147,7 @@ export function createIngest(deps: IngestDeps): Ingest {
             owned: deps.owned(),
             allowWeb: deps.allowWeb(appid),
             allowScreenscraper: deps.allowScreenscraper(appid),
+            allowVndb: deps.allowVndb?.(appid) ?? false,
             hardcore: deps.hardcore(),
             force,
             deferSave: true,

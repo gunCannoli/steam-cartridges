@@ -13,6 +13,7 @@ local resolve_identity = require("resolve_identity")
 local metadata_db      = require("web_metadata_db")
 local appdetails       = require("steam_store_appdetails")
 local igdb             = require("web_igdb")
+local vndb             = require("web_vndb")
 
 local M = {}
 
@@ -30,6 +31,9 @@ M.deps = {
   igdb_fetch = nil,       -- nil = igdb.fetch_game_metadata
   igdb_by_id = nil,       -- fun(appid, igdb_id, title) -> meta|nil, err ; nil = igdb.fetch_by_id (a linked game's refresh)
   igdb_batch = nil,       -- fun(items) -> { [appid] = meta } ; nil = igdb.fetch_by_ids
+  vndb_fetch = nil,       -- nil = vndb.fetch_game_metadata
+  vndb_by_id = nil,       -- fun(appid, vndb_id, title) -> meta|nil, err ; nil = vndb.fetch_by_id
+  vndb_batch = nil,       -- fun(items) -> { [appid] = meta } ; nil = vndb.fetch_by_ids
   screenscraper_by_id = nil, -- fun(appid, ss_id, title) -> meta|nil, err ; nil = screenscraper_media.jeu_by_id, mapped
   appdetails_fetch = nil, -- nil = appdetails.fetch
   web_creds = nil,          -- fun() -> { igdb = bool, screenscraper = bool } ; nil = the accounts on disk (web_config, no network)
@@ -56,6 +60,10 @@ local function igdb_fetch(appid, title, shortcut_info)
   return (M.deps.igdb_fetch or igdb.fetch_game_metadata)(appid, title, shortcut_info, known_names(appid))
 end
 
+local function vndb_fetch(appid, title, shortcut_info)
+  return (M.deps.vndb_fetch or vndb.fetch_game_metadata)(appid, title, shortcut_info, known_names(appid))
+end
+
 local function appdetails_fetch(steam_appid)
   return (M.deps.appdetails_fetch or appdetails.fetch)(steam_appid)
 end
@@ -65,16 +73,19 @@ local function fetch_linked(appid, linked, title)
   if linked.source == "igdb" then
     return (M.deps.igdb_by_id or igdb.fetch_by_id)(appid, linked.id, title)
   end
+  if linked.source == "vndb" then
+    return (M.deps.vndb_by_id or vndb.fetch_by_id)(appid, linked.id, title)
+  end
   if M.deps.screenscraper_by_id then return M.deps.screenscraper_by_id(appid, linked.id, title) end
   local jeu, err = require("screenscraper_media").jeu_by_id(appid, linked.id)
   if not jeu then return nil, err end
   return M.screenscraper_to_metadata(jeu, appid, title or "")
 end
 
---- A record linked to one IGDB or ScreenScraper game: { source = "igdb" | "screenscraper", id } or nil.
+--- A record linked to one IGDB, ScreenScraper, or VNDB game: { source = "igdb" | "screenscraper" | "vndb", id } or nil.
 local function linked_of(rec)
   local l = type(rec) == "table" and rec.linked or nil
-  if type(l) ~= "table" or (l.source ~= "igdb" and l.source ~= "screenscraper") or tonumber(l.id) == nil then return nil end
+  if type(l) ~= "table" or (l.source ~= "igdb" and l.source ~= "screenscraper" and l.source ~= "vndb") or tonumber(l.id) == nil then return nil end
   return { source = l.source, id = tonumber(l.id) }
 end
 M.linked_of = linked_of
@@ -316,7 +327,9 @@ function M.clear_custom(appid)
   if rec.custom_override and linked then
     metadata_db.set(n, {
       appid = n, title = rec.title, matched_title = rec.matched_title, linked = linked, custom_override = false,
-      igdb_id = linked.source == "igdb" and linked.id or nil, ss_id = linked.source == "screenscraper" and linked.id or nil,
+      igdb_id = linked.source == "igdb" and linked.id or nil,
+      ss_id = linked.source == "screenscraper" and linked.id or nil,
+      vndb_id = linked.source == "vndb" and linked.id or nil,
     }, true)
     pcall(function() require("fresh_policy").forget_part(n, "metadata") end)
     return true
@@ -354,7 +367,7 @@ end
 local function is_fallback(rec)
   if type(rec) ~= "table" or rec.custom_override then return false end
   if rec.fallback == true then return true end
-  return not rec.igdb_id and not rec.ss_id and not rec.store_source and not rec.steam_appid
+  return not rec.igdb_id and not rec.ss_id and not rec.vndb_id and not rec.store_source and not rec.steam_appid
     and (rec.description or "") == "" and not (rec.developers and rec.developers[1])
     and not (rec.publishers and rec.publishers[1]) and not (rec.genres and rec.genres[1])
 end
@@ -370,17 +383,23 @@ local function web_creds()
     local ok_v, v = pcall(get)
     return ok_v and v and true or false
   end
+  local vndb_on = false
+  pcall(function()
+    local svc = require("settings_store").get_all().services
+    vndb_on = type(svc) == "table" and svc.vndbEnabled == true
+  end)
   return {
     igdb = has(web_config.get_twitch_credentials),
     screenscraper = has(web_config.get_screenscraper_credentials),
+    vndb = vndb_on,
   }
 end
 
---- What the web tier could answer when a fallback was saved (or now): "igdb=0/1,ss=0/1". A source that gains an
---- account changes the signature, so the games saved before it are asked again.
+--- What the web tier could answer when a fallback was saved (or now): "igdb=0/1,ss=0/1,vndb=0/1". A source that gains an
+--- account or is enabled changes the signature, so the games saved before it are asked again.
 function M.answer_signature()
   local c = web_creds()
-  return "igdb=" .. (c.igdb and "1" or "0") .. ",ss=" .. (c.screenscraper and "1" or "0")
+  return "igdb=" .. (c.igdb and "1" or "0") .. ",ss=" .. (c.screenscraper and "1" or "0") .. ",vndb=" .. (c.vndb and "1" or "0")
 end
 
 --- A saved fallback is due when the web tier can answer more than when it was saved, else on the normal 24 h
@@ -432,6 +451,9 @@ function M.fill_gaps(meta, source, other)
   if empty(meta.platforms) and not empty(extra.platforms) then meta.platforms = extra.platforms end
   if meta.igdb_id == nil and extra.igdb_id ~= nil then meta.igdb_id = extra.igdb_id end
   if meta.ss_id == nil and extra.ss_id ~= nil then meta.ss_id = extra.ss_id end
+  if meta.vndb_id == nil and extra.vndb_id ~= nil then meta.vndb_id = extra.vndb_id end
+  if meta.vndb_cover == nil and extra.vndb_cover ~= nil then meta.vndb_cover = extra.vndb_cover end
+  if meta.vndb_hero == nil and extra.vndb_hero ~= nil then meta.vndb_hero = extra.vndb_hero end
   if next(meta.filled_from) == nil then meta.filled_from = nil end
   return meta
 end
@@ -500,7 +522,9 @@ function M.ensure(appid, ctx)
   -- with another source's search (no store copy, no gap filling), so the answer stays the user's.
   local linked = linked_of(local_rec)
   if linked then
-    local allowed = (linked.source == "igdb" and ctx.allowWeb) or (linked.source == "screenscraper" and ctx.allowScreenscraper)
+    local allowed = (linked.source == "igdb" and ctx.allowWeb)
+      or (linked.source == "screenscraper" and ctx.allowScreenscraper)
+      or (linked.source == "vndb" and ctx.allowVndb)
     local due = ctx.force or fresh().is_stale(appid, "metadata", { status = "ok", source = "local_db" }, now_ms())
     if not (due and allowed and not ctx.noNetwork) then
       local stale = (ctx.noNetwork and due and allowed) and true or nil
@@ -526,7 +550,8 @@ function M.ensure(appid, ctx)
   -- Steam's own page info first; the store's data only fills what Steam leaves empty (the user, 2026-11-19).
   local saved_id = use_store and resolve_identity.saved(appid) or nil
   local steam_native = saved_id and saved_id.data and saved_id.data.native and tonumber(saved_id.data.native.appid) or nil
-  local can_fetch = ((ctx.allowWeb or ctx.allowScreenscraper) and not ctx.noNetwork) or use_store
+  local any_web = ctx.allowWeb or ctx.allowScreenscraper or ctx.allowVndb
+  local can_fetch = (any_web and not ctx.noNetwork) or use_store
   if local_rec then
     -- Stale (M7a: 24 h, or ctx.force) records are refreshed when a source may be asked. A custom_override
     -- record never reaches here (K15), so a manual edit is never refreshed. A record its store did not write is due
@@ -542,17 +567,17 @@ function M.ensure(appid, ctx)
       or (use_store and local_rec.store_source ~= pushed.source)
       or (steam_native and local_rec.steam_appid ~= steam_native)
       -- A store's record with gaps (no genres) is completed once, and again when an account is added (answer_signature)
-      or (may_fill and not ctx.noNetwork and (ctx.allowWeb or ctx.allowScreenscraper) and local_rec.gaps_sig ~= M.answer_signature()
+      or (may_fill and not ctx.noNetwork and any_web and local_rec.gaps_sig ~= M.answer_signature()
         and M.has_gaps(local_rec))
       -- An empty fallback record is asked again when the web tier can answer more than when it was saved (an
       -- account was added: the signature changed), else on the normal 24 h cadence. Re-asking every 30 min kept a
       -- setup with no accounts re-fetching its whole library on every sync (ADR-0096: a source with no account is
       -- never asked).
-      or (is_fallback(local_rec) and (ctx.allowWeb or ctx.allowScreenscraper)
+      or (is_fallback(local_rec) and any_web
         and M.fallback_due(appid, local_rec, now_ms()))
     if not (due and can_fetch) then
       -- The view's paint (ADR-0060) shows the record now and flags it when a source would refresh it.
-      local stale = (ctx.noNetwork and due and (ctx.allowWeb or ctx.allowScreenscraper)) and true or nil
+      local stale = (ctx.noNetwork and due and any_web) and true or nil
       return { status = "ok", data = local_rec, source = "local_db", stale = stale, checkedAt = now_ms() }
     end
   elseif not can_fetch then
@@ -560,14 +585,14 @@ function M.ensure(appid, ctx)
   end
 
   -- Why a settled game is fetched again, in the log (a quiet skip needs no line: the sync summary covers it).
-  if local_rec and is_fallback(local_rec) and (ctx.allowWeb or ctx.allowScreenscraper)
+  if local_rec and is_fallback(local_rec) and any_web
     and local_rec.answer_sig ~= M.answer_signature() then
     note("answer-sig changed for " .. tostring(appid) .. " (a source gained an account): asking again")
   end
   local info = shortcut_info(appid)
-  note(string.format("fetch for %s (%q): bucket=%s via=%s allowWeb=%s allowScreenscraper=%s force=%s store=%s",
+  note(string.format("fetch for %s (%q): bucket=%s via=%s allowWeb=%s allowScreenscraper=%s allowVndb=%s force=%s store=%s",
     tostring(appid), title, tostring(route.bucket), tostring(route.via), tostring(ctx.allowWeb),
-    tostring(ctx.allowScreenscraper), tostring(ctx.force), tostring(use_store)))
+    tostring(ctx.allowScreenscraper), tostring(ctx.allowVndb), tostring(ctx.force), tostring(use_store)))
   -- IGDB first when the user has it (a plain ScreenScraper account is the easy one, so it fills
   -- in when IGDB is not configured or finds no match), then the fallback record (M5d).
   local meta, source
@@ -602,23 +627,65 @@ function M.ensure(appid, ctx)
   elseif not meta then
     note("screenscraper skipped for " .. tostring(appid) .. ": allowScreenscraper=" .. tostring(ctx.allowScreenscraper) .. " noNetwork=" .. tostring(ctx.noNetwork))
   end
+  if not meta and ctx.allowVndb and not ctx.noNetwork then
+    meta = vndb_fetch(appid, title, info)
+    if meta then source = "vndb" end
+    note("vndb for " .. tostring(appid) .. ": " .. (meta and ("matched " .. tostring(meta.matched_title) .. " (id v" .. tostring(meta.vndb_id) .. ")") or "no match"))
+  elseif not meta then
+    note("vndb skipped for " .. tostring(appid) .. ": allowVndb=" .. tostring(ctx.allowVndb) .. " noNetwork=" .. tostring(ctx.noNetwork))
+  end
   if meta then
     meta = M.fill_gaps(meta, source, function()
       -- The other web source, only for the fields this one left empty (ADR-0078): a user with one account still gets
       -- what the other has, and one with both gets the union.
       if ctx.noNetwork then return nil end
-      -- A store's data (Xbox has no tags, say): IGDB, else ScreenScraper, whichever the user turned on (ADR-0078).
+      -- A store's data (Xbox has no tags, say): IGDB, else ScreenScraper, else VNDB, whichever the user turned on (ADR-0078).
       if use_store and may_fill and source == pushed.source then
         if ctx.allowWeb then
           local m = igdb_fetch(appid, title, info)
           note("igdb gap fill for " .. tostring(appid) .. ": " .. (m and ("matched " .. tostring(m.matched_title)) or "no match"))
           if m then return m, "igdb" end
         end
-        if ctx.allowScreenscraper then return screenscraper_fetch(appid, title, info), "screenscraper" end
+        if ctx.allowScreenscraper then
+          local m = screenscraper_fetch(appid, title, info)
+          if m then return m, "screenscraper" end
+        end
+        if ctx.allowVndb then
+          local m = vndb_fetch(appid, title, info)
+          if m then return m, "vndb" end
+        end
         return nil
       end
-      if source == "igdb" and ctx.allowScreenscraper then return screenscraper_fetch(appid, title, info), "screenscraper" end
-      if source == "screenscraper" and ctx.allowWeb then return igdb_fetch(appid, title, info), "igdb" end
+      if source == "igdb" then
+        if ctx.allowScreenscraper then
+          local m = screenscraper_fetch(appid, title, info)
+          if m then return m, "screenscraper" end
+        end
+        if ctx.allowVndb then
+          local m = vndb_fetch(appid, title, info)
+          if m then return m, "vndb" end
+        end
+      end
+      if source == "screenscraper" then
+        if ctx.allowWeb then
+          local m = igdb_fetch(appid, title, info)
+          if m then return m, "igdb" end
+        end
+        if ctx.allowVndb then
+          local m = vndb_fetch(appid, title, info)
+          if m then return m, "vndb" end
+        end
+      end
+      if source == "vndb" then
+        if ctx.allowWeb then
+          local m = igdb_fetch(appid, title, info)
+          if m then return m, "igdb" end
+        end
+        if ctx.allowScreenscraper then
+          local m = screenscraper_fetch(appid, title, info)
+          if m then return m, "screenscraper" end
+        end
+      end
       return nil
     end)
     if use_store and not ctx.noNetwork then meta.gaps_sig = M.answer_signature() end -- asked for this set of accounts: not again until it changes
@@ -641,7 +708,9 @@ function M.ensure(appid, ctx)
   -- A paused source (429, or 5 failures) is not "no match": do not write the fallback record over the
   -- chance of real data; ask again once it is free.
   local net = require("net")
-  if (ctx.allowWeb and net.is_paused("igdb")) or (ctx.allowScreenscraper and net.is_paused("screenscraper")) then
+  if (ctx.allowWeb and net.is_paused("igdb"))
+    or (ctx.allowScreenscraper and net.is_paused("screenscraper"))
+    or (ctx.allowVndb and net.is_paused("vndb")) then
     note("source paused for " .. tostring(appid) .. ": not saving the fallback, will ask again")
     return { status = "pending", message = "paused", checkedAt = now_ms() }
   end
@@ -708,6 +777,51 @@ function M.link_igdb_batch(items)
       local meta = metas[it.appid]
       if meta then
         meta.linked, meta.custom_override = { source = "igdb", id = tonumber(it.igdb_id) }, false
+        metadata_db.set(it.appid, meta, true)
+        fresh.touch(it.appid, "metadata", now)
+        out[it.appid] = meta
+      end
+    end
+  end
+  return out
+end
+
+--- Link a shortcut to a VNDB visual novel by id and take its Game Info (refreshed by id, ADR-0087).
+---@return table { ok, metadata, preview? } | { error }
+function M.link_vndb(s_appid, vndb_id, title, preview)
+  local num_id = vndb.parse_id(vndb_id)
+  if not num_id then return { error = "invalid vndb id" } end
+  local meta, err = (M.deps.vndb_by_id or vndb.fetch_by_id)(s_appid, num_id, title)
+  pcall(function() require("plog").event("metadata", "VndbLink " .. tostring(s_appid) .. " id v" .. tostring(num_id) .. (preview and " (preview)" or "") .. ": " .. (meta and "ok" or tostring(err))) end)
+  if not meta then
+    return { error = err or "could not fetch VNDB metadata" }
+  end
+  if preview then return { ok = true, preview = true, metadata = meta } end
+  meta.linked, meta.custom_override = { source = "vndb", id = num_id }, false
+  metadata_db.set(s_appid, meta, true)
+  require("fresh_policy").touch(s_appid, "metadata", now_ms())
+  pcall(function() require("fresh_policy").forget_part(s_appid, "media") end)
+  pcall(function() require("fresh_policy").forget_part(s_appid, "artwork") end)
+  pcall(function() require("choices_store").validate_manual(s_appid, { vndb_id = num_id }) end)
+  return { ok = true, metadata = meta }
+end
+
+--- Link multiple shortcuts to VNDB in batched queries and store their Game Info.
+---@param items table { { appid = number, vndb_id = number, raw_title? = string }, ... }
+---@return table<number, table> map of appid -> metadata
+function M.link_vndb_batch(items)
+  if type(items) ~= "table" or #items == 0 then return {} end
+  local fetch_fn = M.deps.vndb_batch or vndb.fetch_by_ids
+  local metas = fetch_fn(items)
+  local now = now_ms()
+  local fresh = require("fresh_policy")
+  local out = {}
+  if type(metas) == "table" then
+    for _, it in ipairs(items) do
+      local meta = metas[it.appid]
+      local num_id = vndb.parse_id(it.vndb_id)
+      if meta and num_id then
+        meta.linked, meta.custom_override = { source = "vndb", id = num_id }, false
         metadata_db.set(it.appid, meta, true)
         fresh.touch(it.appid, "metadata", now)
         out[it.appid] = meta

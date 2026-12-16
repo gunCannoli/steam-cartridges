@@ -446,4 +446,17 @@ RPC.ScreenscraperLink = method("ScreenscraperLink", function(data)
   return metadata_service.link_screenscraper(tonumber(appid), need(data, "ss_id"), data.title, data.preview)
 end, { user_action = true })
 
+--- { appid, vndb_id, title }: Link a game to a VNDB visual novel ID and fetch its full metadata
+RPC.VndbLink = method("VndbLink", function(data)
+  local appid = need(data, "appid")
+  if not is_shortcut(appid) then return { error = "not a shortcut" } end
+  return metadata_service.link_vndb(tonumber(appid), need(data, "vndb_id"), data.title, data.preview)
+end, { user_action = true })
+
+--- { title }: the VNDB entries a title finds, for the link popup; nothing is saved.
+RPC.VndbSearch = method("VndbSearch", function(data)
+  local choices, err = require("web_vndb").search_candidates(need(data, "title"))
+  return { candidates = choices or {}, error = err }
+end, { user_action = true })
+
 return RPC

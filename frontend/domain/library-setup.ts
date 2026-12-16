@@ -69,6 +69,8 @@ export interface SetupRowLike {
         igdb_name?: string;
         ss_id?: number;
         ss_name?: string;
+        vndb_id?: number;
+        vndb_name?: string;
         ra_game_id?: number;
         ra_title?: string;
         ra_by?: string;
@@ -147,6 +149,7 @@ export function matchesFilter(
                 row.proposal?.steam_appid !== undefined ||
                 row.proposal?.igdb_id !== undefined ||
                 row.proposal?.ss_id !== undefined ||
+                row.proposal?.vndb_id !== undefined ||
                 row.status === 'existing' ||
                 row.status === 'validated'
             );
@@ -268,6 +271,7 @@ export function proposalLines(p: SetupRowLike['proposal']): string[] {
     if (p.steam_appid !== undefined) out.push(`Steam: ${p.steam_name ?? p.steam_appid}${p.steam_kind === 'edition' ? ' (an edition)' : ''}`);
     if (p.igdb_id !== undefined) out.push(`IGDB: ${p.igdb_name ?? p.igdb_id}${year}`);
     else if (p.ss_id !== undefined) out.push(`ScreenScraper: ${p.ss_name ?? p.ss_id}${year}`);
+    else if (p.vndb_id !== undefined) out.push(`VNDB: ${p.vndb_name ?? `v${p.vndb_id}`}${year}`);
     if (p.ra_game_id !== undefined) {
         const by = p.ra_by === 'hash' ? ', matched by the ROM' : p.ra_by === 'title' ? ', matched by the title' : '';
         out.push(`RetroAchievements: ${p.ra_title ?? p.ra_game_id}${by}`);
@@ -443,7 +447,7 @@ export function certaintyOf(row: SetupRowLike): Certainty {
         const label = STORE_LABELS[p.store_kind] ?? p.store_kind;
         return { level: 'verified', reasons: [`Matched to ${label} by the shortcut on this PC`] };
     }
-    const named = p.steam_appid !== undefined ? p.steam_name : p.igdb_id !== undefined ? p.igdb_name : p.ss_id !== undefined ? p.ss_name : undefined;
+    const named = p.steam_appid !== undefined ? p.steam_name : p.igdb_id !== undefined ? p.igdb_name : p.ss_id !== undefined ? p.ss_name : p.vndb_id !== undefined ? p.vndb_name : undefined;
     const found = named ?? p.title ?? '';
     const reasons: string[] = [];
     let level: 'high' | 'medium' | 'low' = 'high';

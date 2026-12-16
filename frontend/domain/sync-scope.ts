@@ -9,6 +9,7 @@
 export interface SyncServices {
     igdbEnabled?: boolean;
     screenscraperEnabled?: boolean;
+    vndbEnabled?: boolean;
 }
 
 /** The accounts the backend holds (GetStatus, no network): on means a lookup can run, not just is picked. */
@@ -19,7 +20,9 @@ export interface WebCredentials {
 
 /** A source that is off or has no account is never asked: it cannot fill an empty record. */
 export function webCanAnswer(services: SyncServices, creds: WebCredentials): boolean {
-    return (services.igdbEnabled !== false && creds.igdb) || (services.screenscraperEnabled !== false && creds.screenscraper);
+    return (services.igdbEnabled !== false && creds.igdb)
+        || (services.screenscraperEnabled !== false && creds.screenscraper)
+        || services.vndbEnabled === true;
 }
 
 /** The achievement sources the sync reads (settings.ts ServicesConfig): on means the source was picked. */

@@ -36,8 +36,46 @@ M.deps = {
   fetch_icon = nil,  -- nil = web_sgdb.fetch_icon_url(game_id, key)
   grid_exists = nil, -- nil = files in <user>/config/grid
   shortcut_icon = nil, -- nil = the shortcut's `icon` field in shortcuts.vdf (M.current_icon)
+  vndb_art = nil,    -- nil = read vndb_cover / vndb_hero from web_metadata_db
   now = function() return os.time() end,
 }
+
+local function vndb_art_for(appid)
+  if M.deps.vndb_art then return M.deps.vndb_art(appid) end
+  local ok, rec = pcall(function() return require("web_metadata_db").get(appid) end)
+  if not ok or type(rec) ~= "table" or not rec.vndb_id then return nil end
+  local urls = {}
+  if type(rec.vndb_cover) == "string" and rec.vndb_cover ~= "" then urls.portrait = rec.vndb_cover end
+  if type(rec.vndb_hero) == "string" and rec.vndb_hero ~= "" then
+    urls.hero = rec.vndb_hero
+    urls.wide = rec.vndb_hero
+  end
+  if next(urls) == nil then return nil end
+  return urls
+end
+
+local function merge_vndb_urls(urls, vndb_urls)
+  local out = {}
+  for k, v in pairs(urls or {}) do out[k] = v end
+  if type(vndb_urls) == "table" then
+    for _, key in ipairs({ "portrait", "hero", "wide" }) do
+      if (out[key] == nil or out[key] == "") and type(vndb_urls[key]) == "string" and vndb_urls[key] ~= "" then
+        out[key] = vndb_urls[key]
+      end
+    end
+  end
+  return out
+end
+
+local function has_eligible_vndb(eligible, vndb_urls)
+  if type(vndb_urls) ~= "table" then return false end
+  local slot_key = { [0] = "portrait", [1] = "hero", [2] = "logo", [3] = "wide" }
+  for _, slot in ipairs(eligible or {}) do
+    local k = slot_key[slot]
+    if k and type(vndb_urls[k]) == "string" and vndb_urls[k] ~= "" then return true end
+  end
+  return false
+end
 
 local SLOTS = { 0, 1, 2, 3 }
 local SLOT_KEY = { [0] = "portrait", [1] = "hero", [2] = "logo", [3] = "wide" }
@@ -212,33 +250,42 @@ function M.ensure(appid, ctx)
   -- rides along with a slot lookup; with every slot set it is asked alone, and a miss is remembered (negative cache).
   local base, eligible, icon_ok = unmatched_base(appid, exists, applied, "sgdb")
   local icon_only = #eligible == 0 and icon_ok == true
+  local vndb_urls = (ctx.allowVndb ~= false) and vndb_art_for(appid) or nil
+  local function fallback_to_vndb()
+    if #eligible > 0 and has_eligible_vndb(eligible, vndb_urls) then
+      base.urls = merge_vndb_urls({}, vndb_urls)
+      base.origin = "vndb"
+      return { status = "ok", source = "steamgriddb", data = base, fetchedAt = now_ms(), checkedAt = now_ms() }
+    end
+    return nil
+  end
 
   if ctx.allowSgdb == false or ctx.noNetwork or (#eligible == 0 and not icon_only) then
-    return { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }
+    return fallback_to_vndb() or { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }
   end
 
   local key = (M.deps.api_key or config.get_api_key)()
   if not key or key == "" then
-    return { status = "needs-setup", message = "SteamGridDB API key not set", checkedAt = now_ms() }
+    return fallback_to_vndb() or { status = "needs-setup", message = "SteamGridDB API key not set", checkedAt = now_ms() }
   end
 
   local title = ctx.title or ""
   local norm = normalize.normalize(title)
-  if norm == "" then return { status = "pending", checkedAt = now_ms() } end
+  if norm == "" then return fallback_to_vndb() or { status = "pending", checkedAt = now_ms() } end
   local neg = "sgdb:" .. norm
   local neg_icon = "sgdb-icon:" .. norm
   if store.is_negative(neg, (M.deps.now or os.time)())
     or (icon_only and store.is_negative(neg_icon, (M.deps.now or os.time)())) then
-    return { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }
+    return fallback_to_vndb() or { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }
   end
 
   local search = M.deps.search or sgdb.search_game
   local fetch = M.deps.fetch or sgdb.fetch_artwork_urls
   local okc, game = pcall(search, title, key)
-  if not okc then return { status = "error", message = "SteamGridDB search failed", checkedAt = now_ms() } end
+  if not okc then return fallback_to_vndb() or { status = "error", message = "SteamGridDB search failed", checkedAt = now_ms() } end
   if not game or not game.id then
     store.set_negative(neg, (M.deps.now or os.time)())
-    return { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }
+    return fallback_to_vndb() or { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }
   end
 
   if icon_only then
@@ -254,8 +301,9 @@ function M.ensure(appid, ctx)
 
   local okf, urls = pcall(fetch, game.id, key, icon_ok)
   if not okf or type(urls) ~= "table" then
-    return { status = "error", message = "SteamGridDB fetch failed", checkedAt = now_ms() }
+    return fallback_to_vndb() or { status = "error", message = "SteamGridDB fetch failed", checkedAt = now_ms() }
   end
+  urls = merge_vndb_urls(urls, vndb_urls)
   if not has_urls(urls) then
     store.set_negative(neg, (M.deps.now or os.time)())
     return { status = "ok", source = "steamgriddb", data = base, checkedAt = now_ms() }

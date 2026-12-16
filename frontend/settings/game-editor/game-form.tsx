@@ -182,7 +182,7 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                             errors={errors}
                             dirty={dirty}
                             custom={snapshot.custom}
-                            linked={snapshot.linked ? (snapshot.linked.source === "igdb" ? "IGDB" : "ScreenScraper") : undefined}
+                            linked={snapshot.linked ? (snapshot.linked.source === "igdb" ? "IGDB" : snapshot.linked.source === "vndb" ? "VNDB" : "ScreenScraper") : undefined}
                             hasMetadata={snapshot.hasMetadata}
                             busy={busy}
                             onSave={() => run(() => editor.save(snapshot.appid, draft), "Saved.", "Saving...", "details")}

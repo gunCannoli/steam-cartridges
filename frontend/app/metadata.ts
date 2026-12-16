@@ -19,6 +19,8 @@ export interface MetadataDeps {
     /** services.screenscraperEnabled and the routing service check for "screenscraper". `userAction`: the user asked for this game
      *  (Revert, a manual link), so the rules, which say what the plugin scans on its own, do not apply (ADR-0089). */
     allowScreenscraper(appid: ShortcutId, userAction?: boolean): boolean;
+    /** services.vndbEnabled and the routing service check for "vndb". */
+    allowVndb?(appid: ShortcutId, userAction?: boolean): boolean;
     /** What decides the controller badge without Steam Store data (app/controller + setting defaultFullController). */
     controller(appid: ShortcutId): ControllerContext;
 }
@@ -61,6 +63,7 @@ export function createMetadata(deps: MetadataDeps): MetadataResolver {
             storeItem: storeItem ?? undefined,
             allowWeb: deps.allowWeb(appid, opts.userAction),
             allowScreenscraper: deps.allowScreenscraper(appid, opts.userAction),
+            allowVndb: deps.allowVndb?.(appid, opts.userAction) ?? false,
             noNetwork: opts.noNetwork,
         }, { lane: "view" }); // Game Info is the top of the page (ADR-0060)
 

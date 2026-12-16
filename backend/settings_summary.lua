@@ -10,6 +10,7 @@ local SERVICES = {
   { flag = "steamStoreEnabled",         label = "steam-store" },
   { flag = "screenscraperEnabled",      label = "screenscraper" },
   { flag = "igdbEnabled",               label = "igdb" },
+  { flag = "vndbEnabled",               label = "vndb" },
   { flag = "steamgriddbEnabled",        label = "steamgriddb" },
   { flag = "retroachievementsEnabled",  label = "retroachievements" },
   { flag = "emulatorsEnabled",          label = "emulators" },

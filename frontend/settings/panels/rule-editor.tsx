@@ -24,6 +24,7 @@ const SERVICE_OPTIONS = [
     { data: "console_emulators", label: "Console Emulators" },
     { data: "screenscraper", label: "ScreenScraper" },
     { data: "igdb", label: "IGDB" },
+    { data: "vndb", label: "VNDB" },
     { data: "steamgriddb", label: "SteamGridDB" },
 ];
 

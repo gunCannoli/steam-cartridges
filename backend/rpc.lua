@@ -198,6 +198,8 @@ RPC.TestServiceConnection = method("TestServiceConnection", function(data)
     ok, success, message = pcall(function() return require("web_sgdb").check(require("web_config").get_api_key()) end)
   elseif service == "retroachievements" then
     ok, success, message = pcall(function() return require("retroachievements").check() end)
+  elseif service == "vndb" then
+    ok, success, message = pcall(function() return require("web_vndb").check() end)
   else
     return { ok = false, message = "Unknown service." }
   end

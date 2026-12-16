@@ -248,7 +248,7 @@ end
 -- Pacing (0.7.2): a minimum gap between two requests to the same source, so a run of many games never reaches the
 -- service's rate limit (RetroAchievements answered 429 to a burst of ~60 sets). Seconds; a source not listed is not paced.
 -- There is no sleep primitive in the sandbox: a short busy wait, as steam_store_throttle does.
-M.SPACING = { retroachievements = 0.4 }
+M.SPACING = { retroachievements = 0.4, vndb = 0.5 }
 local last_sent = {}
 
 local function pace(source)
@@ -302,6 +302,7 @@ function M.post(url, body, opts)
   local source = source_of(opts)
   if not M.allowed() then trace(source, "POST", url, nil, "setup", now()) return nil, "setup" end
   if consent == 0 and not (opts and opts.force) and M.is_paused(source) then trace(source, "POST", url, nil, "paused", now()) return nil, "paused" end
+  pace(source)
   local started = now()
   local http, herr = http_module()
   if http == nil then

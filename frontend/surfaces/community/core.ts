@@ -10,7 +10,7 @@
 import type { MediaItem } from "../../kernel/record";
 import type { MediaImage } from "../../kernel/media-bin";
 import { toShortcutId } from "../../kernel/appid.ts";
-import { EPIC_ICON, IGDB_ICON, SCREENSCRAPER_ICON, XBOX_ICON } from "./icons.ts";
+import { EPIC_ICON, IGDB_ICON, SCREENSCRAPER_ICON, VNDB_ICON, XBOX_ICON } from "./icons.ts";
 
 export const FILE_TYPE = { artwork: 3, video: 4, screenshot: 5 } as const;
 
@@ -25,7 +25,7 @@ export function feedId(appid: number, index: number): string {
     return String(FEED_ID_BASE + appid * MAX_ITEMS + index);
 }
 
-export const CREATOR_NAMES: Record<MediaItem["source"], string> = { igdb: "IGDB", screenscraper: "ScreenScraper", epic: "Epic Games Store", xbox: "Xbox" };
+export const CREATOR_NAMES: Record<MediaItem["source"], string> = { igdb: "IGDB", screenscraper: "ScreenScraper", vndb: "VNDB", epic: "Epic Games Store", xbox: "Xbox" };
 
 /**
  * Each source is a made-up Steam account (public individual accounts 2147483101 to 2147483104, at the top of the signed
@@ -39,8 +39,9 @@ export const CREATOR_STEAMIDS: Record<MediaItem["source"], string> = {
     screenscraper: "76561200107748830",
     epic: "76561200107748831",
     xbox: "76561200107748832",
+    vndb: "76561200107748833",
 };
-const ACCOUNT_SOURCE: Record<number, MediaItem["source"]> = { 2147483101: "igdb", 2147483102: "screenscraper", 2147483103: "epic", 2147483104: "xbox" };
+const ACCOUNT_SOURCE: Record<number, MediaItem["source"]> = { 2147483101: "igdb", 2147483102: "screenscraper", 2147483103: "epic", 2147483104: "xbox", 2147483105: "vndb" };
 
 /** The source whose made-up account this is, or undefined for any real account. O(1). */
 export function sourceOfAccount(accountId: unknown): MediaItem["source"] | undefined {
@@ -51,6 +52,7 @@ export function sourceOfAccount(accountId: unknown): MediaItem["source"] | undef
 export const CREATOR_AVATARS: Record<MediaItem["source"], string> = {
     igdb: IGDB_ICON,
     screenscraper: SCREENSCRAPER_ICON,
+    vndb: VNDB_ICON,
     epic: EPIC_ICON,
     xbox: XBOX_ICON,
 };
