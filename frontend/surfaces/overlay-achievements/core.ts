@@ -29,7 +29,7 @@ export function overlayAchievementCount(record: GameRecord | undefined): number 
  * Pre-filters by arity and source shape before calling with `"Achievements"` so arbitrary
  * 1-arg webpack exports are never invoked.
  */
-const RESOLVER_SHAPE = /typeof\s+[A-Za-z0-9_$]+\s*==\s*["']function["']/;
+const RESOLVER_SHAPE = /typeof\s+[A-Za-z0-9_$]+\s*==\s*["'`]function["'`]/;
 
 export function isOverlayToolbarResolver(value: unknown): value is OverlayToolbarResolver {
     if (typeof value !== "function" || value.length !== 1) return false;
@@ -110,7 +110,7 @@ export function isGameOverviewComponent(type: unknown): boolean {
     if (typeof fn !== "function") return false;
     try {
         const src = Function.prototype.toString.call(fn);
-        return src.includes('"GameOverview"') && src.includes("SetSortedGameOverviewSections");
+        return /["'`]GameOverview["'`]/.test(src) && src.includes("SetSortedGameOverviewSections");
     } catch {
         return false;
     }

@@ -7,6 +7,7 @@ export interface ServicesConfig {
     steamStoreEnabled: boolean;
     screenscraperEnabled: boolean;
     igdbEnabled: boolean;
+    vndbEnabled: boolean;
     /** SteamGridDB artwork for shortcuts with no Steam match (M5c). */
     steamgriddbEnabled: boolean;
     retroachievementsEnabled: boolean;
@@ -30,6 +31,7 @@ export const DEFAULT_SERVICES: ServicesConfig = {
     steamStoreEnabled: false,
     screenscraperEnabled: false,
     igdbEnabled: false,
+    vndbEnabled: false,
     steamgriddbEnabled: false,
     retroachievementsEnabled: false,
     emulatorsEnabled: false,

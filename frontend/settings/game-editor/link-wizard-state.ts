@@ -61,6 +61,20 @@ export function igdbChoice(c: IgdbGame): LinkChoice {
     return { key: String(c.igdb_id), label: c.name, details: [c.year, platforms, `IGDB #${c.igdb_id}`].filter(Boolean).join(" · ") };
 }
 
+/** A VNDB search result (ports/backend VndbCandidate, repeated here to keep this file import-free). */
+export interface VndbGame {
+    vndb_id: number;
+    name: string;
+    year?: number;
+    platforms?: unknown;
+}
+
+/** One VNDB title search result as a popup choice: the year and platforms tell entries apart. */
+export function vndbChoice(c: VndbGame): LinkChoice {
+    const platforms = Array.isArray(c.platforms) ? c.platforms.join(", ") : "";
+    return { key: String(c.vndb_id), label: c.name, details: [c.year, platforms, `VNDB v${c.vndb_id}`].filter(Boolean).join(" · ") };
+}
+
 export interface LinkSource {
     id: string; // "steam" | "igdb" | "screenscraper" | "ra" | "pack" | "none"
     name: string;
@@ -149,5 +163,23 @@ export function ssId(input: string): number | undefined {
 /** Steam title search requires at least 2 non-whitespace characters. */
 export function steamQuery(input: string): string | undefined {
     const t = input.trim();
+    return t.length >= 2 ? t : undefined;
+}
+
+/** Extract a positive VNDB id from "v2002", "2002", or "https://vndb.org/v2002", else undefined. */
+export function vndbId(input: string): number | undefined {
+    const cleaned = input.trim();
+    const fromUrl = cleaned.match(/vndb\.org\/v(\d+)/i)?.[1];
+    const fromPrefix = cleaned.match(/^v(\d+)$/i)?.[1];
+    const raw = fromUrl ?? fromPrefix ?? (/^\d+$/.test(cleaned) ? cleaned : undefined);
+    if (!raw) return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+/** A VNDB search or direct id/URL input: accepts any valid VNDB id, or a title of 2+ characters. */
+export function vndbQuery(input: string): string | undefined {
+    const t = input.trim();
+    if (vndbId(t) !== undefined) return t;
     return t.length >= 2 ? t : undefined;
 }

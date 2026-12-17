@@ -27,6 +27,7 @@ function M.GetStatus()
     has_sgdb = sgdb_key ~= nil and #sgdb_key > 0,
     has_screenscraper = ss ~= nil,
     has_retroachievements = ra ~= nil,
+    has_vndb = true,
     status = twitch ~= nil and "ready" or "needs_credentials",
     db_count = metadata_db.count(),
   })

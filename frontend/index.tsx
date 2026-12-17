@@ -2,6 +2,10 @@ import { definePlugin, IconsModule } from "@steambrew/client";
 import { screenSize, showDialog } from "./steam/modal";
 import { friendStore } from "./steam/stores";
 import { personaScanStats } from "./steam/modules";
+import { moduleCount, moduleSystem } from "./steam/module-table";
+import { steamBuild } from "./steam/build";
+import { onJsxTrouble } from "./steam/jsx-dispatch";
+import { partsLines, steamParts as readSteamParts } from "./steam/parts";
 import { logger, onLoggerProblem } from "./logger";
 import { initThirdParty } from "./third-party";
 import {
@@ -51,7 +55,7 @@ import { ownedCandidates } from "./sensors/owned-apps";
 import { loadStoreItem } from "./sensors/store-item";
 import { createFeatureSwitches, type FeatureId } from "./safety/features";
 import { beginBoot, describePrevious, SURVIVED_MS, UNCLEAN_LIMIT, watchBoot } from "./safety/boot";
-import { createRenderDiag, installRenderDiag, summarizeRecord } from "./safety/render-diag";
+import { createRenderDiag, installRenderDiag, summarizeError, summarizeRecord } from "./safety/render-diag";
 import { installWatchdog } from "./safety/watchdog";
 import { pauseGreyIcons } from "./steam/grey-icon";
 import { lookupStored, toShortcutId, type ShortcutId } from "./kernel/appid";
@@ -254,6 +258,8 @@ const metadata = createMetadata({
     allowWeb: (appid, userAction) => setting("services").igdbEnabled !== false && (userAction === true || routing.serviceAllowed("igdb", appid)),
     allowScreenscraper: (appid, userAction) =>
         setting("services").screenscraperEnabled !== false && (userAction === true || routing.serviceAllowed("screenscraper", appid)),
+    allowVndb: (appid, userAction) =>
+        setting("services").vndbEnabled === true && (userAction === true || routing.serviceAllowed("vndb", appid)),
     controller: (appid) => ({
         inferred: controller.inferredFor(appid),
         defaultFull: setting("defaultFullController"),
@@ -298,6 +304,7 @@ const artwork = createArtwork({
         return res?.base64 && res.ext ? { base64: res.base64, ext: res.ext } : null;
     },
     allowSgdb: (appid) => setting("services").steamgriddbEnabled !== false && routing.serviceAllowed("steamgriddb", appid),
+    allowVndb: (appid) => setting("services").vndbEnabled === true && routing.serviceAllowed("vndb", appid),
     now: () => Date.now(),
 });
 
@@ -312,6 +319,7 @@ const media = createMedia({
     titleOf: (appid) => shortcutTitle(appid),
     allowWeb: (appid) => setting("services").igdbEnabled !== false && routing.serviceAllowed("igdb", appid),
     allowScreenscraper: (appid) => setting("services").screenscraperEnabled !== false && routing.mediaServiceAllowed("screenscraper", appid),
+    allowVndb: (appid) => setting("services").vndbEnabled === true && routing.serviceAllowed("vndb", appid),
     toggles: () => ({
         trailers: setting("communityShowTrailers") === true,
         artworks: setting("communityShowArtworks") === true,
@@ -371,6 +379,7 @@ const gameEditor = createGameEditor({
     metadata,
     identity,
     media,
+    artwork,
     steamStore,
 });
 
@@ -426,6 +435,7 @@ const ingest = createIngest({
     owned: ownedCandidates,
     allowWeb: (appid) => setting("services").igdbEnabled !== false && routing.serviceAllowed("igdb", appid),
     allowScreenscraper: (appid) => setting("services").screenscraperEnabled !== false && routing.serviceAllowed("screenscraper", appid),
+    allowVndb: (appid) => setting("services").vndbEnabled === true && routing.serviceAllowed("vndb", appid),
     hardcore: () => setting("raHardcoreMode"),
     report: (message) => backend.logEvent("sync", message),
     collectionsOf: (appid) => routing.collectionsOf(appid),
@@ -570,6 +580,11 @@ export { registerSummaryProvider } from "./surfaces/captures";
 export { jsxDiagnostics } from "./steam/gamepad-appid";
 export { nativeSectionsDiagnostics } from "./surfaces/native-links";
 export { communityDiagnostics } from "./surfaces/community";
+/** Which of Steam's components the plugin needs were found in this build (tests/live/compat_state.mjs). */
+export function steamParts() {
+    return { modules: moduleSystem(), count: moduleCount(), ...readSteamParts() };
+}
+
 /** Backend calls: the one running, what waits per lane, the last 200 with queue and run times (ADR-0060, for CDP). */
 export { transportDiagnostics as rpcDiagnostics } from "./ports/transport";
 export type {
@@ -841,7 +856,56 @@ let capturedActivityView: (appid: number) => unknown = () => undefined;
  * (tests/live/probes/captured_activity_race.mjs). */
 export const capturedActivity = { diagnostics: () => capturedActivityDiagnostics(), sweepNow: () => capturedActivitySweep(), viewed: (appid: number) => capturedActivityView(appid) };
 
+/** A page or an error of this session seen by Steam's window, from the first moment of the start. */
+function startDiagnostics(): void {
+    try {
+        onJsxTrouble(({ handler, err, off }) =>
+            logger[off ? "error" : "warn"](`Element hook "${handler.label ?? "?"}" ${off ? `switched off until Steam restarts: ${off}` : "threw"}`, err ?? ""),
+        );
+        onLoggerProblem((level, args) => renderDiag.reportNote(level, args));
+        installRenderDiag(renderDiag, { win: window, con: console });
+    } catch (e) {
+        backend.logEvent("boot", `render diagnostics unavailable: ${String((e as Error)?.message ?? e).slice(0, 80)}`);
+    }
+}
+
+/** Where the start is, for a log that ends before "ready". */
+let startStep = "settings";
+const STUCK_AFTER_MS = 45_000;
+let partsReported = false;
+
+/** One step of the start that touches Steam: it fails alone, with its name and reason in the log, and the next one runs. */
+function startPart(name: string, fn: () => void): void {
+    startStep = name;
+    try {
+        fn();
+    } catch (e) {
+        const why = summarizeError(e);
+        logger.warn(`Start step "${name}" failed.`, e);
+        backend.logEvent("boot", `start step "${name}" failed: ${why.name}: ${why.message}${why.frames.length ? ` @ ${why.frames.join(" < ")}` : ""}`);
+    }
+}
+
+/** What this Steam build still has of what we use, and why a missing part was not found. Once, also when the start failed or got stuck. */
+function reportSteamParts(): void {
+    setTimeout(() => {
+        if (partsReported) return;
+        partsReported = true;
+        try {
+            const where = `modules=${moduleSystem()} (${moduleCount()}) steam=${steamBuild() ?? "?"} millennium-lib=${String((window as any).MILLENNIUM_FRONTEND_LIB_VERSION ?? "?")}`;
+            for (const line of partsLines(readSteamParts(), where)) backend.logEvent("steam-parts", line);
+        } catch (e) {
+            backend.logEvent("steam-parts", `report failed: ${String((e as Error)?.message ?? e).slice(0, 80)}`);
+        }
+    }, 5_000);
+}
+
 async function init() {
+    startDiagnostics();
+    const stuck = setTimeout(() => {
+        backend.logEvent("boot", `not ready after ${STUCK_AFTER_MS / 1000} s; waiting at: ${startStep}`);
+        reportSteamParts();
+    }, STUCK_AFTER_MS);
     const extensionApi = initGlobalExtensionAPI();
     watchCoexistence();
     // Panels reach the app only through this context (plan M8b, § 7.0 D3).
@@ -952,7 +1016,7 @@ async function init() {
             await new Promise((r) => setTimeout(r, 500));
         }
         backend.logEvent("boot", "the signed-in user was not reported by Steam within 20 s");
-    })();
+    })().catch((e) => logger.warn("Could not read the signed-in user.", e));
     // Downloaded media of games not opened within the setting's days leaves the disk (ADR-0051). Local files only.
     void media.pruneCache();
 
@@ -962,7 +1026,8 @@ async function init() {
     features.reload();
     let bootWatch: { ready(): void } | undefined;
     try {
-        const boot = beginBoot(window.localStorage);
+        const boot = beginBoot(window.localStorage, Date.now(), steamBuild());
+        if (boot.updatedFrom) backend.logEvent("boot", `Steam was updated since the last start: ${boot.updatedFrom} -> ${steamBuild()}`);
         // Every start says how the one before it ended, so a report shows why safe mode is on (or why it is not).
         backend.logEvent("boot", `start: ${describePrevious(boot.previous)}; unclean starts in a row=${boot.unclean} (safe mode at ${UNCLEAN_LIMIT})`);
         if (boot.safeMode) {
@@ -1045,7 +1110,7 @@ async function init() {
     // ===== Captured activity (surfaces/captured-activity; the steam-captured-activity plugin, merged 2026-11-12) =====
     // "{Username} captured" days in every game's Activity feed. Off unless the General toggle is on, and dormant while the
     // old plugin is still loaded (two copies would show every capture twice). sensors/captures -> app -> the surface.
-    startCapturedActivity();
+    startPart("captured activity", startCapturedActivity);
 
     // ===== Native sections for mapped games (parity plan C) =====
     // Steam's own Links / Friends / Community sections read the native appid
@@ -1069,8 +1134,8 @@ async function init() {
         createArtworkSurface({ ...surfaceDeps, images, bus }),
     );
     runner.installAll();
-    artwork.install();
-    manuals.install();
+    startPart("artwork", () => artwork.install());
+    startPart("manuals", () => manuals.install());
 
     // ===== Native Achievements Subsystem =====
     // Steam's achievement stores (surfaces/achievements, plan M3.5); the loader below feeds them.
@@ -1082,7 +1147,7 @@ async function init() {
     runner.installAll();
     features.run("achievements", () => initAchievements());
     // Flow C (launch toast, unlock polling, quit reload) and the unlock announcements.
-    achievements.install();
+    startPart("achievements", () => achievements.install());
     // Each new unlock: a toast and a Post-Game Summary line; a launch with achievements: the launch toast.
     bus.on("achievements.unlocked", toastsOnUnlocked);
     bus.on("achievements.unlocked", capturesOnUnlocked);
@@ -1102,7 +1167,7 @@ async function init() {
             hideOtherPlaytime: () => playtimeOn() && oldPlaytimePluginLoaded(),
         }),
     );
-    startPlaytime();
+    startPart("playtime", startPlaytime);
     runner.installAll();
 
     // ===== Game Info data (ex steamgriddb-artwork) =====
@@ -1171,7 +1236,8 @@ async function init() {
     bus.on("install-state.requested", ({ appid, kind }) => void installState.request(kind, appid));
     runner.register(installStateSurface);
     runner.installAll();
-    await libraryHomeReady();
+    startStep = "library stores";
+    if (!(await libraryHomeReady())) backend.logEvent("boot", "Steam's collectionStore is not there after 30 s: the library grid gets no last-played or playtime; the rest goes on");
 
     // ===== App detail pages =====
     // Publishing is keyed on the app, not the window: Steam's store is global, so
@@ -1212,7 +1278,6 @@ async function init() {
         lastViewed = { appid, mode };
     });
     try {
-        installRenderDiag(renderDiag, { win: window, con: console });
         // Guardrail 26 (ADR-0119): what Steam's window loads and how long it blocks, a minute at a time; a sustained spike
         // pauses the plugin's background work for the session, with one line saying why.
         installWatchdog({
@@ -1220,12 +1285,12 @@ async function init() {
             onTrip: [pauseGreyIcons],
             win: window,
         });
-        onLoggerProblem((level, args) => renderDiag.reportNote(level, args));
     } catch (e) {
-        backend.logEvent("boot", `render diagnostics unavailable: ${String((e as Error)?.message ?? e).slice(0, 80)}`);
+        backend.logEvent("boot", `load watchdog unavailable: ${String((e as Error)?.message ?? e).slice(0, 80)}`);
     }
-    installViewSensor(bus);
-    installLifecycleSensor(bus);
+    startPart("page sensor", () => installViewSensor(bus));
+    startPart("launch sensor", () => installLifecycleSensor(bus));
+    clearTimeout(stuck);
 
     logger.info("Ready. Non-Steam games now use Steam's own detail sections.");
     {
@@ -1235,7 +1300,9 @@ async function init() {
             "boot",
             `ready (${st.filter((s) => s.installed).length}/${st.length} surfaces installed)${missing.length ? `; not installed: ${missing.join("|")}` : ""}`,
         );
+        for (const s of st) if (!s.installed && s.lastError) backend.logEvent("boot", `surface ${s.id} is not installed: ${s.lastError}`);
     }
+    reportSteamParts();
     try {
         bootWatch?.ready();
     } catch {
@@ -1272,7 +1339,9 @@ async function init() {
 export default definePlugin(() => {
     init().catch((e) => {
         logger.error("Plugin init failed.", e);
-        backend.logEvent("boot", `init failed: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+        const why = summarizeError(e);
+        backend.logEvent("boot", `init failed: ${why.name}: ${why.message}${why.frames.length ? ` @ ${why.frames.join(" < ")}` : ""}`);
+        reportSteamParts();
     });
 
     // Guardrail: Ensure Settings panel and Plugin list are indexed under both "steam-cartridges"
@@ -1304,7 +1373,8 @@ export default definePlugin(() => {
 
     return {
         title: "Steam Cartridges",
-        icon: <IconsModule.Settings />,
+        // A Steam update can take the icon away; an undefined component would break Millennium's plugin list.
+        icon: IconsModule?.Settings ? <IconsModule.Settings /> : <span />,
         content: <SettingsPanel />,
     };
 });

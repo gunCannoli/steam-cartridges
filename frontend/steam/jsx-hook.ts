@@ -205,7 +205,7 @@ function sharedFor(runtime: Runtime, intervalMs: number): Shared {
 
 export function keepJsxPatched(runtime: Runtime, options: JsxHookOptions): { diagnostics(): JsxHookDiagnostics[]; dispose(): void } {
     const sh = sharedFor(runtime, options.intervalMs ?? 5000);
-    const handler: JsxHandler = { observe: options.observe, replaceType: options.replaceType, errors: 0 };
+    const handler: JsxHandler = { label: options.label, observe: options.observe, replaceType: options.replaceType, errors: 0 };
     sh.handlers.push(handler);
 
     return {

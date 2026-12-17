@@ -1,4 +1,5 @@
-import { resolveClass, resolveService, resolveSingleton } from "./modules";
+import { foundOr, resolveClass, resolveService, resolveSingleton } from "./modules";
+import { declarePart } from "./parts";
 
 /**
  * Typed bindings onto Steam's own stores and services.
@@ -369,3 +370,10 @@ export async function clipsSince(
         return [];
     }
 }
+
+declarePart("page-sections", "The sections of a game's page (Activity, Achievements, Community Content)", () => foundOr(appDetailsSections(), "CAppDetailsSections"));
+declarePart("activity-store", "The Activity feed", () => {
+    const store = foundOr(appActivityStore(), "CAppActivityStore");
+    return store === true ? foundOr(screenshotEventClass(), "CScreenshotEvent") : store;
+});
+declarePart("post-game-summary", "The post-game summary", () => foundOr(spotlightStore(), "CAppSpotlightStore"));

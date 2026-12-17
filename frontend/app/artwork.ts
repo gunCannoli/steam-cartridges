@@ -33,6 +33,8 @@ export interface ArtworkDeps {
     imageFailure?(): string;
     /** services.steamgriddbEnabled and the routing rules for "steamgriddb". */
     allowSgdb(appid: ShortcutId): boolean;
+    /** services.vndbEnabled and the routing rules for "vndb". */
+    allowVndb?(appid: ShortcutId): boolean;
     now(): number;
 }
 
@@ -140,6 +142,7 @@ export function createArtwork(deps: ArtworkDeps): ArtworkResolver {
             identity,
             artUrls,
             allowSgdb: deps.allowSgdb(appid),
+            allowVndb: deps.allowVndb?.(appid) ?? false,
         }, opts);
         const raw = res.error ? undefined : (res.parts.artwork as Part<RawArtwork> | undefined);
 

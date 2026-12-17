@@ -19,6 +19,7 @@ export type AddableId =
     | "steam_store"
     | "screenscraper"
     | "igdb"
+    | "vndb"
     | "steamgriddb"
     | "retroachievements"
     | "console_emulators"
@@ -50,6 +51,7 @@ export const DESCRIPTIONS: Record<AddableId, string> = {
     steam_store: "Steam's own info for a non-Steam game that has a Steam counterpart. No key needed.",
     screenscraper: "Game Info, screenshots, artwork and manuals for retro games. Sign in with your screenscraper.fr account.",
     igdb: "Game Info, trailers and artwork. Needs a Twitch developer app's Client ID and Secret.",
+    vndb: "Game Info, covers, screenshots and tags for visual novels from VNDB.org. Auto-detects PC VN engines; link any other game from Properties > Cartridge. No API key needed.",
     steamgriddb: "Fills empty artwork slots of games with no Steam match; art you set is never replaced. Get a free key in your SteamGridDB profile preferences.",
     retroachievements: "Your RetroAchievements unlocks. Sign in with your username and Web API key.",
     native_ports: "Native PC ports that write their own trophy files: Bloodborne PC and Dusklight. Nothing to set up.",
@@ -134,6 +136,10 @@ export function AddServiceWindow({ title, options, onAdded, closeModal }: { titl
         if (selected === "steam_store") {
             setServices({ ...services, steamStoreEnabled: true });
             return done("Steam Store Mirror added");
+        }
+        if (selected === "vndb") {
+            setServices({ ...services, vndbEnabled: true });
+            return done("VNDB added");
         }
         if (selected === "console_emulators") {
             setServices({ ...services, emulatorsEnabled: true, rpcs3Enabled: true });

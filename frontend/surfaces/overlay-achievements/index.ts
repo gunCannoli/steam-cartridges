@@ -6,7 +6,8 @@ import { isShortcutAppId, toUnsigned } from "../../kernel/appid";
 import type { Surface, SurfaceDeps } from "../../kernel/surface";
 import { logger } from "../../logger";
 import { keepJsxPatched } from "../../steam/jsx-hook";
-import { jsxRuntime, resolveClass, resolveOnce } from "../../steam/modules";
+import { foundOr, jsxRuntime, resolveClass, resolveOnce } from "../../steam/modules";
+import { declarePart } from "../../steam/parts";
 import {
     isGameOverviewComponent,
     isOverlayToolbarResolver,
@@ -19,6 +20,8 @@ import {
     type OverlayToolbarEntry,
     type OverlayToolbarResolver,
 } from "./core";
+
+declarePart("overlay-toolbar", "The achievements button in the in-game overlay", () => foundOr(resolveOnce("DesktopOverlayToolbar", isOverlayToolbarResolver), "DesktopOverlayToolbar"));
 
 interface SteamOverlayApp {
     appid?: number;

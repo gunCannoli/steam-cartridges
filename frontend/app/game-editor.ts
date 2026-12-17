@@ -4,7 +4,7 @@
 import type { ShortcutId } from "../kernel/appid";
 import { toShortcutId } from "../kernel/appid.ts";
 import type { GameMetadata, Identity, Part, RecordStore, Route } from "../kernel/record";
-import type { backend as Backend, IgdbCandidate, StoreCandidate, StoreMapping } from "../ports/backend";
+import type { backend as Backend, IgdbCandidate, StoreCandidate, StoreMapping, VndbCandidate } from "../ports/backend";
 import { applyDraft, type MetadataDraft } from "../domain/metadata-edit.ts";
 import { asList } from "../kernel/lists.ts";
 
@@ -31,16 +31,23 @@ export interface EditorSnapshot {
     hasMetadata: boolean;
     /** A manual edit is stored (Revert is available). */
     custom: boolean;
-    /** The IGDB or ScreenScraper game the Game Info is linked to (ADR-0087; Revert unlinks it), or null. */
-    linked: { source: "igdb" | "screenscraper"; id: number } | null;
+    /** The IGDB, ScreenScraper, or VNDB entry the Game Info is linked to (ADR-0087; Revert unlinks it), or null. */
+    linked: { source: "igdb" | "screenscraper" | "vndb"; id: number } | null;
     /** The manual or automatic Steam link, or null. */
     link: StoreMapping | null;
     /** Native appids the user chose "never suggest again" for. */
     rejected: number[];
+    /** The stored copy was not read (yet): what is here is only what the session holds. */
+    incomplete?: boolean;
 }
 
 export interface GameEditor {
+    /** What the session already holds, at once: no backend call, no write. */
+    peek(appid: number): EditorSnapshot;
+    /** What is stored on this PC. Never a web source. `incomplete` when the backend did not answer. */
     load(appid: number): Promise<EditorSnapshot>;
+    /** A game with no Game Info: asks its sources (network). The result lands in the record; call load() after. Never throws. */
+    lookup(appid: number): Promise<void>;
     /** Validates, stores as a manual edit, updates the record. Throws Error(message) on an invalid draft. */
     save(appid: number, draft: MetadataDraft): Promise<void>;
     /** Drops the manual edit and re-resolves the game from its sources. */
@@ -57,21 +64,28 @@ export interface GameEditor {
     linkScreenscraper(appid: number, ssId: number, title?: string): Promise<{ error?: string }>;
     /** The ScreenScraper game of an id, not saved. */
     previewScreenscraper(appid: number, ssId: number): Promise<{ game?: LinkPreview; error?: string }>;
+    linkVndb(appid: number, vndbId: number, title?: string): Promise<{ error?: string }>;
+    /** The VNDB visual novels a title finds, not saved. */
+    searchVndb(title: string): Promise<{ candidates: VndbCandidate[]; error?: string }>;
+    /** The VNDB visual novel of an id, not saved. */
+    previewVndb(appid: number, vndbId: number): Promise<{ game?: LinkPreview; error?: string }>;
     /** Forgets what the plugin fetched or learned about one game; the session's copies go too. Throws on a backend error. */
     deleteMetadata(appid: number): Promise<void>;
 }
 
 export interface GameEditorDeps {
-    backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "igdbSearch" | "screenscraperLink" | "deleteGameMetadata" | "logEvent">;
+    backend: Pick<typeof Backend, "saveCustomMetadata" | "clearCustomMetadata" | "steamStoreSearchCandidates" | "steamStoreGetMapping" | "igdbLink" | "igdbSearch" | "screenscraperLink" | "vndbLink" | "vndbSearch" | "deleteGameMetadata" | "logEvent">;
     records: RecordStore;
     ensureBase(appid: ShortcutId): void;
     titleOf(appid: number): string | undefined;
     routeOf(appid: number): Route;
-    metadata: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined, opts?: { userAction?: boolean }): Promise<Part<GameMetadata>> };
+    metadata: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined, opts?: { noNetwork?: boolean; userAction?: boolean }): Promise<Part<GameMetadata>> };
     /** app/identity: a game whose page was not opened this session has no identity in its record yet. */
     identity: { ensure(appid: ShortcutId, route: Route): Promise<Part<Identity>> };
-    /** app/media: refresh community content immediately after linking IGDB or ScreenScraper by hand. */
+    /** app/media: refresh community content immediately after linking IGDB, ScreenScraper, or VNDB by hand. */
     media?: { ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined): Promise<unknown> };
+    /** app/artwork: refresh artwork immediately after linking VNDB by hand. */
+    artwork?: { invalidate(appid: ShortcutId): void; ensure(appid: ShortcutId, route: Route, identity: Part<Identity> | undefined): Promise<unknown> };
     /** app/steam-store.ts setSteamStoreMapping / clearSteamStore (they re-run identity, metadata and artwork). */
     steamStore: {
         setMapping(appid: number, steamAppid: number, name?: string): Promise<{ mapping?: unknown; error?: string }>;
@@ -93,34 +107,58 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
         return { metadata: { appid: id, title: deps.titleOf(id) ?? "" }, hasMetadata: false };
     }
 
+    function snapshotOf(id: ShortcutId): EditorSnapshot {
+        const { metadata, hasMetadata } = currentOf(id);
+        return {
+            appid: id,
+            title: deps.titleOf(id) ?? metadata.title,
+            metadata,
+            hasMetadata,
+            custom: metadata.custom_override === true,
+            linked: metadata.linked ?? null,
+            link: null,
+            rejected: [],
+        };
+    }
+
     return {
+        peek(appid) {
+            return { ...snapshotOf(shortcut(appid)), incomplete: true };
+        },
+
         async load(appid) {
             const id = shortcut(appid);
             deps.ensureBase(id);
-            const mapping = await deps.backend.steamStoreGetMapping(id).catch(() => null);
-            let { metadata, hasMetadata } = currentOf(id);
+            // Both are small disk reads the open page waits for: the view lane, and never the network (lookup() does that later).
+            const mapping = await deps.backend.steamStoreGetMapping(id, { lane: "view" }).catch(() => null);
+            let incomplete = mapping === null;
             // A game whose Game Info the backend holds but this session never read (confirmed a moment ago, or matched to Steam before it was
             // filled in on the spot, ADR-0100): read it now, so the form opens with its fields, not empty.
-            if (!hasMetadata) {
+            if (!currentOf(id).hasMetadata) {
                 try {
-                    const route = deps.routeOf(id);
-                    const identity = deps.records.get(id)?.identity ?? (route.bucket === "steam-store" ? await deps.identity.ensure(id, route) : undefined);
-                    await deps.metadata.ensure(id, route, identity, { userAction: true });
-                    ({ metadata, hasMetadata } = currentOf(id));
+                    await deps.metadata.ensure(id, deps.routeOf(id), deps.records.get(id)?.identity, { noNetwork: true, userAction: true });
                 } catch {
-                    /* the form opens empty, as before */
+                    incomplete = true;
                 }
             }
             return {
-                appid: id,
-                title: deps.titleOf(id) ?? metadata.title,
-                metadata,
-                hasMetadata,
-                custom: metadata.custom_override === true,
-                linked: metadata.linked ?? null,
+                ...snapshotOf(id),
                 link: mapping?.mapping ?? null,
                 rejected: asList<number>(mapping?.rejected), // K1: an empty list arrives as {}
+                incomplete,
             };
+        },
+
+        async lookup(appid) {
+            try {
+                const id = shortcut(appid);
+                if (currentOf(id).hasMetadata) return;
+                const route = deps.routeOf(id);
+                const identity = deps.records.get(id)?.identity ?? (route.bucket === "steam-store" ? await deps.identity.ensure(id, route) : undefined);
+                await deps.metadata.ensure(id, route, identity, { userAction: true });
+            } catch {
+                /* the form stays as it is */
+            }
         },
 
         async save(appid, draft) {
@@ -203,6 +241,38 @@ export function createGameEditor(deps: GameEditorDeps): GameEditor {
             const id = shortcut(appid);
             const res = await deps.backend.screenscraperLink(id, ssId, deps.titleOf(id), true);
             if (res.error || !res.metadata) return { error: res.error ?? "No ScreenScraper game has this id." };
+            return { game: previewOf(res.metadata) };
+        },
+
+        async linkVndb(appid, vndbId, title) {
+            const id = shortcut(appid);
+            deps.ensureBase(id);
+            const res = await deps.backend.vndbLink(id, vndbId, title ?? deps.titleOf(id));
+            if (res.error) return { error: res.error };
+            if (res.metadata) {
+                deps.records.update(id, { metadata: { status: "ok", data: res.metadata, source: "vndb" } });
+                const route = deps.routeOf(id);
+                const identityPart = deps.records.get(id)?.identity;
+                if (deps.media) {
+                    void deps.media.ensure(id, route, identityPart).catch(() => undefined);
+                }
+                if (deps.artwork) {
+                    deps.artwork.invalidate(id);
+                    void deps.artwork.ensure(id, route, identityPart).catch(() => undefined);
+                }
+            }
+            return {};
+        },
+
+        async searchVndb(title) {
+            const res = await deps.backend.vndbSearch(title);
+            return { candidates: asList<VndbCandidate>(res.candidates), error: res.error };
+        },
+
+        async previewVndb(appid, vndbId) {
+            const id = shortcut(appid);
+            const res = await deps.backend.vndbLink(id, vndbId, deps.titleOf(id), true);
+            if (res.error || !res.metadata) return { error: res.error ?? "No VNDB entry has this id." };
             return { game: previewOf(res.metadata) };
         },
 

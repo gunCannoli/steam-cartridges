@@ -19,7 +19,7 @@ import { deps } from "./deps";
 import { captureKind } from "./media-kinds";
 import { watchDocument } from "./media-sensor";
 import { isViewing } from "./viewing";
-import { SUMMARY_SELECTOR, drawnInSummary, fileName, viewerErrorCause, viewerSettled, viewerState, yesNo, type ViewerState } from "./trail-core";
+import { drawnInSummary, fileName, summarySelector, viewerErrorCause, viewerSettled, viewerState, yesNo, type ViewerState } from "./trail-core";
 import { ensureInViewerCache, inViewerCache, knownScreenshot, rememberScreenshots } from "./viewer-cache";
 
 const MAX_LINES = 60;
@@ -183,7 +183,7 @@ function startDiskWatch(): void {
 
 function onSummaryClick(ev: Event, doc: Document): void {
     const target = ev.target as HTMLElement | null;
-    const box = target?.closest?.(SUMMARY_SELECTOR);
+    const box = target?.closest?.(summarySelector());
     if (!box) return; // Only our Post-Game Summary: every other click on the page is not looked at.
     const img = (target?.closest?.("img, video") ?? box.querySelector?.("img")) as HTMLImageElement | null;
     const url = (img as any)?.currentSrc || (img as any)?.src || "";

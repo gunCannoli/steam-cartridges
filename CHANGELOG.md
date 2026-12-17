@@ -7,6 +7,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.7-beta] - 2026-12-16
+
+### Added
+
+- **VNDB (Visual Novel Database) integration via keyless Kana API v2.** Adds VNDB as an opt-in Game Info, artwork fallback, and SFW Community Content source (`vndbEnabled`, off by default, no API key required). Automatic lookups in metadata resolution and Library Setup are deterministically gated by local PC Visual Novel engine/runtime markers (Ren'Py, KiriKiri, NScripter/ONScripter, RealLive/SiglusEngine, BGI/Ethornell, CatSystem2, Artemis, Yu-Ris, Nitroplus, MAGES./5pb., TyranoScript, AdvHD, QLIE, Majiro, LiveMaker) or an existing `"Visual Novel"` genre, preventing false matches or wasted requests on non-VN games. Any game that is not auto-detected (including emulated console VNs or Unity VNs) can be linked manually by title, VNDB ID (`v2002`), or URL in **Properties › Cartridge › Game data source › VNDB** and **Manual Edit**. Inspired by [@h0idp](https://github.com/h0idp) (#12).
+
+### Fixed
+
+- **Works with the new Steam client (build 1797451042, December 2026).** Steam rebuilt its interface with another bundler, which
+  switched off: the Steam links, friends, community and news sections on a linked game's page, screenshot and clip cards in the
+  Activity feed, the achievement pop-up, the achievements button in the in-game overlay, the achievements page hooks, the size of
+  the plugin's own windows, and small layout fixes. They work with the new client and the previous one. Needs Millennium 3.7 or newer
+  on the new client.
+- **Properties › Cartridge no longer stays on "Loading..." forever.** The page now opens from what is already on your PC, within
+  about half a second even when the plugin is busy, and fills in by itself when the rest is read. Looking a game up online happens
+  afterwards, in the background, and never replaces what you typed meanwhile.
+- **One request that never gets an answer no longer blocks everything after it.** It is given up after 45 seconds, the rest goes on,
+  and the log names it (`[rpc] ... no answer in 45 s`).
+- **A Steam update can no longer stall the plugin's start.** When a new Steam build renamed something the plugin waits for, the start
+  never finished and nothing on a game's page worked. The wait now ends after 30 seconds, a part that fails is skipped alone, and the
+  rest goes on.
+- **A Steam update that breaks a feature leaves Steam alone.** A part of the plugin that keeps failing, or that becomes slow enough to
+  make Steam lag, is switched off until Steam restarts; a screenshot or clip card that can no longer be drawn becomes a plain picture;
+  and if the plugin hangs on its first start after a Steam update, the next start is in safe mode.
+- **The log says what does not work and why.** After a Steam update it names the old and the new build, each part that was not found
+  with the reason, the feature that is off because of it, and where a start that did not finish was waiting.
+- **Saving or linking on the Cartridge page finishes sooner.** The achievements are asked for again behind the page instead of holding
+  its buttons.
+
 ## [0.8.6-beta] - 2026-12-15
 
 ### Fixed

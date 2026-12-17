@@ -4,6 +4,7 @@
 // fallback). The button opens Game Info, so it is on only while both `playbar` and `game-info` are.
 import { logger } from "../../logger";
 import { resolveOnce } from "../../steam/modules";
+import { declarePart } from "../../steam/parts";
 import { createPatchedOverview } from "../../steam/overview-proxy";
 import { isShortcutAppId } from "../../kernel/appid";
 import { deps } from "./deps";
@@ -82,6 +83,25 @@ function wantedStart(overview: any, visible: Set<number>, steamsStart: boolean):
     return isShortcutOverview(overview) ? visible.has(overview.appid) : steamsStart;
 }
 
+const pageHeader = (): any =>
+    resolveOnce<any>(
+        'Game Info page header (start state)',
+        (v) =>
+            typeof v === 'function' &&
+            (v as any).s_setGameInfoVisible instanceof Set &&
+            typeof (v as any).prototype?.onGameInfoToggle === 'function' &&
+            typeof (v as any).prototype?.OnHeaderWaypointLeave === 'function',
+    );
+const playBar = (): any =>
+    resolveOnce<any>(
+        "PlayBar component",
+        (v) => typeof v === "function" && (v as any).s_setGameInfoVisible instanceof Set && Array.isArray((v as any).s_rgFakeDetails),
+    );
+declarePart("play-bar", "Play time and last played in the play bar", () => {
+    const gone = [!pageHeader() && "page header (s_setGameInfoVisible, onGameInfoToggle, OnHeaderWaypointLeave)", !playBar() && "play bar (s_setGameInfoVisible, s_rgFakeDetails)"].filter(Boolean);
+    return gone.length === 0 || `no class matches: ${gone.join(" and ")}`;
+});
+
 /**
  * Steam opens Game Info for any shortcut: the page header's constructor starts `bShowGameInfo` as
  * `BIsModOrShortcut() || visible.has(appid)`, an owned game's start is collapsed behind the ⓘ button until the user opens
@@ -90,14 +110,7 @@ function wantedStart(overview: any, visible: Set<number>, steamsStart: boolean):
  * that edits that first value only; the ⓘ button's own toggle and React's later state writes pass through untouched.
  */
 function patchGameInfoStart(): void {
-    const header = resolveOnce<any>(
-        'Game Info page header (start state)',
-        (v) =>
-            typeof v === 'function' &&
-            (v as any).s_setGameInfoVisible instanceof Set &&
-            typeof (v as any).prototype?.onGameInfoToggle === 'function' &&
-            typeof (v as any).prototype?.OnHeaderWaypointLeave === 'function',
-    );
+    const header = pageHeader();
     if (!header || header.__nsga_start_patched) return;
     header.__nsga_start_patched = true;
     headerClass = header;
@@ -244,10 +257,7 @@ function hideOtherPlaytime(): void {
 
 export function patchPlayBar(): void {
     patchGameInfoStart();
-    const targetPlayBar = resolveOnce<any>(
-        "PlayBar component",
-        (v) => typeof v === "function" && (v as any).s_setGameInfoVisible instanceof Set && Array.isArray((v as any).s_rgFakeDetails),
-    );
+    const targetPlayBar = playBar();
     if (!targetPlayBar || targetPlayBar.__nsga_playbar_patched) return;
     targetPlayBar.__nsga_playbar_patched = true;
     hookPlayBarProps(targetPlayBar);

@@ -4,8 +4,10 @@ import { afterPatch, beforePatch } from "@steambrew/client";
 import { logger } from "../../logger";
 import type { Surface, SurfaceDeps } from "../../kernel/surface";
 import { keepJsxPatched, type JsxHookDiagnostics } from "../../steam/jsx-hook";
-import { jsxRuntime, steamRequire } from "../../steam/modules";
-import { cleanLinksProps, MARK_PRIVATE_SOURCE, NATIVE_SIGNATURES, navigationTarget, sourceMatches, redirectProps, shortcutSafeApps, unownedOverviewFallback, type RedirectKind } from "./core";
+import { findExports, moduleSystem, propNames, sourceOf, webpackModules } from "../../steam/module-table";
+import { jsxRuntime } from "../../steam/modules";
+import { declarePart } from "../../steam/parts";
+import { cleanLinksProps, isNativeComponent, MARK_PRIVATE_SOURCE, MAX_NATIVE_COMPONENTS, NATIVE_SIGNATURES, navigationTarget, sourceMatches, redirectProps, shortcutSafeApps, unownedOverviewFallback, type RedirectKind } from "./core";
 
 /** Set by createNativeLinksSurface (plan § 7.0 D6); open defaults until then. */
 let deps: SurfaceDeps = { isEnabled: () => true, reportError: () => {} };
@@ -188,41 +190,38 @@ export function wrapNavigators(): void {
     }
 }
 
+let typesResolved = false;
+/** Section kind -> why it was left stock, for the log. */
+const unresolved = new Map<string, string>();
 function resolveTypes(): void {
-    const req = (steamRequire() as any);
-    if (!req?.m) {
-        logger.warn("Webpack require unavailable; native sections stay stock.");
-        return;
-    }
-    const hits: Record<RedirectKind, string[]> = { links: [], friends: [], community: [], event: [] };
-    for (const id of Object.keys(req.m)) {
-        let src: string;
-        try {
-            src = Function.prototype.toString.call(req.m[id]);
-        } catch {
+    if (typesResolved) return;
+    typesResolved = true;
+    const system = moduleSystem();
+    for (const [kind, needles] of SIGNATURES) {
+        if (system === "webpack") {
+            const modules = webpackModules((src) => sourceMatches(src, needles));
+            if (modules.length !== 1) {
+                unresolved.set(kind, `${modules.length} modules, need 1`);
+                logger.warn(`Native ${kind} section: ${modules.length} module matches (need 1); left stock.`);
+                continue;
+            }
+            for (const v of Object.values(modules[0]!)) if (v && (typeof v === "function" || typeof v === "object")) TYPES.set(v, kind);
             continue;
         }
-        for (const [kind, needles] of SIGNATURES) {
-            if (sourceMatches(src, needles)) hits[kind].push(id);
-        }
-    }
-    for (const [kind] of SIGNATURES) {
-        if (hits[kind].length !== 1) {
-            logger.warn(`Native ${kind} section: ${hits[kind].length} module matches (need 1); left stock.`);
+        const found = findExports(() => false, (v) => isNativeComponent(kind, sourceOf(v), propNames(v)));
+        if (found.length === 0 || found.length > MAX_NATIVE_COMPONENTS) {
+            unresolved.set(kind, `${found.length} components, need 1 to ${MAX_NATIVE_COMPONENTS}`);
+            logger.warn(`Native ${kind} section: ${found.length} component matches (need 1 to ${MAX_NATIVE_COMPONENTS}); left stock.`);
             continue;
         }
-        let exp: any;
-        try {
-            exp = req(hits[kind][0]!);
-        } catch {
-            continue;
-        }
-        for (const key of Object.keys(exp ?? {})) {
-            const v = exp[key];
-            if (v && (typeof v === "function" || typeof v === "object")) TYPES.set(v, kind);
-        }
+        for (const v of found) TYPES.set(v, kind);
     }
 }
+
+declarePart("native-links", "The Steam game's links, friends, community and news on a linked game's page", () => {
+    resolveTypes();
+    return unresolved.size === 0 || [...unresolved].map(([kind, why]) => `${kind}: ${why}`).join("; ");
+});
 
 let hook: ReturnType<typeof keepJsxPatched> | undefined;
 

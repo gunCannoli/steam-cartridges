@@ -31,6 +31,7 @@ one Game Info source (the four below) to continue. Nothing is on by default.
 | SteamGridDB | artwork and icons, fetched automatically | a free key |
 | ScreenScraper | Game Info, screenshots and manuals; great for retro games | an account |
 | IGDB | Game Info, trailers and artwork; great for retro games | a Twitch Client ID and Secret |
+| VNDB | Game Info, covers and screenshots for visual novels (auto-detects VN engines, or link manually in Properties › Cartridge) | nothing |
 
 The stores are game sources too: **Xbox, GOG, Ubisoft Connect, EA app and Battle.net**. Adding one adds the games it installed on this PC to your library (name, ready to launch);
 no sign-in. Removing it stops adding games and keeps the shortcuts it made. Their achievements are step 2's.

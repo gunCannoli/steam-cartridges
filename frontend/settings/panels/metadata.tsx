@@ -9,7 +9,7 @@ import { Blocks, ButtonRow, IconButton, ItemRow } from "../components";
 import { ADD_SERVICE_SCALE, AddServiceWindow, LOCAL_STORE_SOURCES, storeOfSource, type Addable, type GameSourceId } from "./add-service";
 import { LOCAL_STORE_FLAGS } from "../../third-party/settings/current";
 
-type MetadataServiceId = "steam_store" | "screenscraper" | "igdb" | "steamgriddb" | GameSourceId;
+type MetadataServiceId = "steam_store" | "screenscraper" | "igdb" | "vndb" | "steamgriddb" | GameSourceId;
 
 interface MetadataServiceDef extends Addable {
     id: MetadataServiceId;
@@ -20,6 +20,7 @@ const ALL_METADATA_SERVICES: MetadataServiceDef[] = [
     { id: "steam_store", label: "Steam Store Mirror" },
     { id: "screenscraper", label: "ScreenScraper" },
     { id: "igdb", label: "IGDB" },
+    { id: "vndb", label: "VNDB" },
     { id: "steamgriddb", label: "SteamGridDB" },
     // The stores: their installed games, no sign-in (auto-add runs only for a store added here, ADR-0127).
     ...LOCAL_STORE_SOURCES.map(({ id, label }) => ({ id, label })),
@@ -55,6 +56,7 @@ export function MetadataSection() {
         if (id === "steam_store") return services.steamStoreEnabled === true;
         if (id === "screenscraper") return services.screenscraperEnabled === true && (status === null || !!status.has_screenscraper);
         if (id === "igdb") return services.igdbEnabled === true && (status === null || !!status.has_twitch);
+        if (id === "vndb") return services.vndbEnabled === true;
         return services.steamgriddbEnabled === true && (status === null || !!status.has_sgdb);
     };
     const activeServices = ALL_METADATA_SERVICES.filter((s) => isActive(s.id));
@@ -67,6 +69,7 @@ export function MetadataSection() {
         else if (id === "steam_store") setServices({ ...services, steamStoreEnabled: false });
         else if (id === "screenscraper") setServices({ ...services, screenscraperEnabled: false });
         else if (id === "igdb") setServices({ ...services, igdbEnabled: false });
+        else if (id === "vndb") setServices({ ...services, vndbEnabled: false });
         else setServices({ ...services, steamgriddbEnabled: false });
         backend.logEvent("sources", `${id} removed`);
         ctx.ingest.markStale("services");

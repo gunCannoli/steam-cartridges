@@ -467,5 +467,5 @@ export function installStoreSync(onAdded?: (appid: number, kind: Kind) => void):
         };
         setTimeout(() => void tick(), wait);
     };
-    void start();
+    start().catch((e) => logger.note(`[sync] store games are not kept up to date in this session: ${String((e as Error)?.message ?? e).slice(0, 120)}`));
 }

@@ -7,7 +7,7 @@ import { Field } from "@steambrew/client";
 import { setSetting, useSetting } from "../settings";
 import { ActionRow, BLOCK_GAP, Blocks, ButtonRow, Card, ItemRow } from "../components";
 import { usePanelContext, type EditorSnapshot } from "../context";
-import { diff, draftOf, validate, type MetadataDraft } from "../../domain/metadata-edit";
+import { diff, draftOf, rebaseDraft, validate, type MetadataDraft } from "../../domain/metadata-edit";
 import { ISSUE_LABELS } from "../../domain/game-issues";
 import { ControllerCard, DetailsCard, PlayersCard } from "./metadata-form";
 import { SourceCard } from "./source-card";
@@ -18,54 +18,122 @@ import { tint, type RunAction } from "./styles";
 import { Missing } from "./missing";
 import { hasGameSource } from "../../domain/game-source";
 import { backend as storeBackend } from "../../third-party/backend";
+import { backend } from "../../ports/backend";
 import type { StoreLink } from "./game-form-state";
+
+/** How long the page may wait for the stored data before it shows what the session holds (the read takes a few ms when the backend is free). */
+const OPEN_GRACE_MS = 500;
+/** A stored read that failed or timed out is tried again while the page is open, waiting twice as long each time. */
+const RETRY_FIRST_MS = 10_000;
+const RETRY_MAX_MS = 120_000;
 
 /** The game `appid`: loads its snapshot, edits a draft, runs every action. Mount it with `key={appid}` to switch game. */
 export function GameForm({ appid, library, single = false, onUpdated }: { appid: number; library: LibraryIssues; single?: boolean; onUpdated?: () => void }) {
     const ctx = usePanelContext();
     const editor = ctx.editor;
     const [ignoredMap] = useSetting("ignoredIssues");
-    const [snapshot, setSnapshot] = useState<EditorSnapshot | undefined>();
-    const [draft, setDraft] = useState<MetadataDraft | undefined>();
+    // The page never waits for the backend's queue or the network to open: it starts from what the session holds, the stored copy
+    // replaces it when it is read, and a web lookup comes last, in the background (2026-12-16: a stuck queue left it loading for ever).
+    const [snapshot, setSnapshot] = useState<EditorSnapshot | undefined>(() => {
+        try {
+            return editor.peek(appid);
+        } catch {
+            return undefined; // load() says why
+        }
+    });
+    const [draft, setDraft] = useState<MetadataDraft | undefined>(() => snapshot && draftOf(snapshot.metadata));
+    const base = useRef(draft);
+    const [graceOver, setGraceOver] = useState(false);
+    const [lookingUp, setLookingUp] = useState(false);
+    /** Bumped when the read after an action did not get everything: the opening reads (with their retries) start again. */
+    const [readAgain, setReadAgain] = useState(0);
+    /** The form was shown before the stored data came: its cards keep their order, so nothing moves under the mouse. */
+    const openedEarly = useRef(false);
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState<{ text: string; error: boolean; progress?: boolean; from?: string } | undefined>();
     const loadId = useRef(0);
     const [storeLink, setStoreLink] = useState<StoreLink | undefined>(undefined);
     const [storeLinkRead, setStoreLinkRead] = useState(false);
 
-    async function load(id: number) {
+    /** Reads the stored data (this PC only) into the form; true when all of it was read. `keepEdits`: what the user typed
+     *  meanwhile stays; without it (after an action) the form shows exactly what was stored. */
+    async function load(id: number, keepEdits = false): Promise<{ read: boolean; hasMetadata: boolean }> {
         const mine = ++loadId.current;
+        // The store game linked to the shortcut: the source card shows it, and the page orders its cards by whether a source exists.
+        const link = storeBackend.storeShortcutLink(id).then(
+            (r) => {
+                if (mine !== loadId.current) return true;
+                setStoreLink(r?.link && typeof r.link.kind === "string" ? r.link : undefined);
+                setStoreLinkRead(true);
+                return true;
+            },
+            () => false,
+        );
         const snap = await editor.load(id);
-        if (mine !== loadId.current) return; // another load started meanwhile
+        const linkRead = await link;
+        const result = { read: !snap.incomplete && linkRead, hasMetadata: snap.hasMetadata };
+        if (mine !== loadId.current) return result; // another load started meanwhile
+        const next = draftOf(snap.metadata);
+        const from = base.current;
+        base.current = next;
         setSnapshot(snap);
-        setDraft(draftOf(snap.metadata));
+        setDraft((d) => (keepEdits && d && from ? rebaseDraft(from, d, next) : next));
+        return result;
     }
 
     useEffect(() => {
-        void load(appid).catch((e) => setMessage({ text: String(e?.message ?? e), error: true }));
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [appid]);
-
-    // The store game linked to the shortcut: read here (the source card shows it, and the page orders its cards by whether a source exists).
-    useEffect(() => {
         let live = true;
-        storeBackend.storeShortcutLink(appid)
-            .then((r) => live && setStoreLink(r?.link && typeof r.link.kind === "string" ? r.link : undefined))
-            .catch(() => live && setStoreLink(undefined))
-            .finally(() => live && setStoreLinkRead(true));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const openedAt = Date.now();
+        const grace = setTimeout(() => setGraceOver(true), OPEN_GRACE_MS);
+        const attempt = async (n: number, wait: number): Promise<void> => {
+            const { read, hasMetadata } = await load(appid, true);
+            if (!live) return;
+            if (!read) {
+                timer = setTimeout(() => void attempt(n + 1, Math.min(wait * 2, RETRY_MAX_MS)).catch(() => undefined), wait);
+                return;
+            }
+            const ms = Date.now() - openedAt;
+            if (ms > 2000) backend.logEvent("properties", `game ${appid}: stored data read ${ms} ms after its page opened (attempts=${n}); shown from the session until then`);
+            if (hasMetadata) return;
+            setLookingUp(true);
+            await editor.lookup(appid);
+            if (!live) return;
+            await load(appid, true);
+            if (!live) return;
+            setLookingUp(false);
+            void library.refresh();
+        };
+        void attempt(1, RETRY_FIRST_MS).catch((e) => {
+            if (!live) return;
+            setLookingUp(false);
+            setMessage({ text: String(e?.message ?? e), error: true });
+        });
         return () => {
             live = false;
+            clearTimeout(grace);
+            clearTimeout(timer);
         };
-    }, [appid, snapshot, message?.text]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [appid, readAgain]);
 
-    /** After a popup closed (ADR-0122): show what was stored, as run()'s success path does. */
-    const refreshAfterLink = () => {
+    /** After an action or a popup (ADR-0122): the achievements are asked again (network) behind the form, which stays usable. */
+    const refreshBehind = (id: number, delayMs = 0) => {
         void (async () => {
-            await ctx.records.refreshAchievements?.(appid);
-            await load(appid);
+            await Promise.resolve(ctx.records.refreshAchievements?.(id)).catch(() => undefined);
+            if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
             await library.refresh();
             onUpdated?.();
-        })().catch((e) => setMessage({ text: String(e?.message ?? e), error: true }));
+        })().catch(() => undefined);
+    };
+
+    const loadStored = async (id: number) => {
+        if (!(await load(id)).read) setReadAgain((n) => n + 1);
+    };
+
+    const refreshAfterLink = () => {
+        void loadStored(appid).catch((e) => setMessage({ text: String(e?.message ?? e), error: true }));
+        refreshBehind(appid);
     };
 
     /** Runs one action: `progress` (with Steam's spinner) in the card `from` while it runs, then `done` or the error
@@ -83,18 +151,8 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                 }
                 const msgText = (res as { message?: string } | undefined)?.message ?? done;
                 setMessage({ text: msgText, error: false, from });
-                await ctx.records.refreshAchievements?.(id);
-                await load(id);
-                const delayMs = (res as { delayUpdate?: boolean } | undefined)?.delayUpdate ? 5000 : 0;
-                if (delayMs > 0) {
-                    setTimeout(async () => {
-                        await library.refresh();
-                        onUpdated?.();
-                    }, delayMs);
-                } else {
-                    await library.refresh();
-                    onUpdated?.();
-                }
+                await loadStored(id);
+                refreshBehind(id, (res as { delayUpdate?: boolean } | undefined)?.delayUpdate ? 5000 : 0);
             })
             .catch((e) => setMessage({ text: String(e?.message ?? e), error: true, from }))
             .finally(() => setBusy(false));
@@ -136,7 +194,10 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
     );
     const name = snapshot?.title ?? library.games.find((g) => g.appid === appid)?.name ?? String(appid);
 
-    if (!snapshot || !storeLinkRead) {
+    // Everything stored was read. Before that the form may be open, but nothing is called missing and an empty form is not saved
+    // over Game Info that was not read yet.
+    const read = !!snapshot && !snapshot.incomplete && storeLinkRead;
+    if (!snapshot || (!read && !graceOver)) {
         return (
             <div style={{ maxWidth: 1600, margin: "0 auto" }}>
                 <Card>
@@ -146,9 +207,23 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
         );
     }
 
+    if (!read) openedEarly.current = true;
+    const unread = snapshot.incomplete === true && !snapshot.hasMetadata;
+
     return (
         <div style={{ maxWidth: 1600, margin: "0 auto" }}>
             <Blocks>
+                {!read && (
+                    <Card>
+                        <ItemRow>
+                            <Field
+                                label="Some saved data has not been read yet"
+                                description="Steam Cartridges is busy with other work. This page fills in by itself when it is done."
+                                bottomSeparator="none"
+                            />
+                        </ItemRow>
+                    </Card>
+                )}
                 {!single && (
                     <Card style={tint(issues.length > 0)}>
                         <Missing on={issues.length > 0}>
@@ -182,12 +257,12 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                             errors={errors}
                             dirty={dirty}
                             custom={snapshot.custom}
-                            linked={snapshot.linked ? (snapshot.linked.source === "igdb" ? "IGDB" : "ScreenScraper") : undefined}
+                            linked={snapshot.linked ? (snapshot.linked.source === "igdb" ? "IGDB" : snapshot.linked.source === "vndb" ? "VNDB" : "ScreenScraper") : undefined}
                             hasMetadata={snapshot.hasMetadata}
-                            busy={busy}
+                            busy={busy || unread}
                             onSave={() => run(() => editor.save(snapshot.appid, draft), "Saved.", "Saving...", "details")}
                             onRevert={() => run(() => editor.revert(snapshot.appid), "Reverted to fetched data.", "Fetching the game's data again...", "details")}
-                            status={statusFor("details")}
+                            status={statusFor("details") ?? (lookingUp ? "Looking this game up in the background..." : undefined)}
                             missing={missing}
                         />
                     );
@@ -217,8 +292,8 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                         />
                     );
                     // A source is any of: a Steam link, an IGDB / ScreenScraper id (Library Setup's match or a hand link), a store game.
-                    // Until the store link is read, a game that has no other source is not called sourceless (the cards would jump).
-                    const noSource = storeLinkRead && !hasGameSource(snapshot, storeLink !== undefined);
+                    // Until everything stored is read, a game that has no other source is not called sourceless (the cards would jump).
+                    const noSource = read && !hasGameSource(snapshot, storeLink !== undefined);
                     const sourceLinks = [
                         <SourceCard
                             key="source"
@@ -234,8 +309,8 @@ export function GameForm({ appid, library, single = false, onUpdated }: { appid:
                     ];
 
                     if (single) {
-                        const noMatch = noSource;
-                        const missingAch = missing.has("achievements");
+                        const noMatch = noSource && !openedEarly.current;
+                        const missingAch = missing.has("achievements") && !openedEarly.current;
                         const singleCards = noMatch
                             ? [...sourceLinks, achievementsCard, detailsCard, controllerCard, playersCard]
                             : missingAch

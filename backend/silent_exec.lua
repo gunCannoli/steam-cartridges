@@ -112,12 +112,9 @@ function M.run(cmd, wait_ms)
   end)
 
   if ok == 0 then
-    -- Fallback to io.popen if CreateProcessA failed
-    local pipe = io.popen(cmd)
-    if not pipe then return nil, "failed to spawn" end
-    local out = pipe:read("*a")
-    pipe:close()
-    return out
+    -- No io.popen here: it would be refused for the same reason, and when it is not, its read has no time limit and holds
+    -- the whole backend (one call at a time) for as long as the program runs.
+    return nil, "CreateProcess refused"
   end
 
   -- Wait up to 5 seconds (or `wait_ms`)

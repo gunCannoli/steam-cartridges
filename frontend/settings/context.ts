@@ -4,7 +4,7 @@
 import type { AutoRoutingProfile, ServiceTarget } from '../domain/routing/policy';
 import type { MetadataDraft } from '../domain/metadata-edit';
 import type { GameMetadata, PlaytimeEntry, SyncProgress } from '../kernel/record';
-import type { IgdbCandidate, SetupAnswer, SetupGame, SetupPlatform, StoreCandidate, StoreMapping } from '../ports/backend';
+import type { IgdbCandidate, SetupAnswer, SetupGame, SetupPlatform, StoreCandidate, StoreMapping, VndbCandidate } from '../ports/backend';
 import type { ReactElement } from 'react';
 
 /** Structural copy of app/game-editor.ts LinkPreview (settings never import app/). */
@@ -20,9 +20,10 @@ export interface EditorSnapshot {
     metadata: GameMetadata;
     hasMetadata: boolean;
     custom: boolean;
-    linked: { source: 'igdb' | 'screenscraper'; id: number } | null;
+    linked: { source: 'igdb' | 'screenscraper' | 'vndb'; id: number } | null;
     link: StoreMapping | null;
     rejected: number[];
+    incomplete?: boolean;
 }
 
 export interface PanelContext {
@@ -97,7 +98,12 @@ export interface PanelContext {
         ): Promise<{ confirmed: number[]; skipped: number; failed: Record<string, string>; fetchError?: string }>;
     };
     editor: {
+        /** What the session holds, at once (no backend call). */
+        peek(appid: number): EditorSnapshot;
+        /** What is stored on this PC, never a web source. */
         load(appid: number): Promise<EditorSnapshot>;
+        /** A game with no Game Info: asks its sources, in the background. Never throws. */
+        lookup(appid: number): Promise<void>;
         save(appid: number, draft: MetadataDraft): Promise<void>;
         revert(appid: number): Promise<void>;
         search(term: string): Promise<{ candidates: StoreCandidate[]; error?: string }>;
@@ -108,6 +114,9 @@ export interface PanelContext {
         previewIgdb(appid: number, igdbId: number): Promise<{ game?: LinkPreview; error?: string }>;
         linkScreenscraper(appid: number, ssId: number, title?: string): Promise<{ error?: string }>;
         previewScreenscraper(appid: number, ssId: number): Promise<{ game?: LinkPreview; error?: string }>;
+        linkVndb(appid: number, vndbId: number, title?: string): Promise<{ error?: string }>;
+        searchVndb(title: string): Promise<{ candidates: VndbCandidate[]; error?: string }>;
+        previewVndb(appid: number, vndbId: number): Promise<{ game?: LinkPreview; error?: string }>;
         /** Forgets what the plugin fetched or learned about one game; the session's copies go too. */
         deleteMetadata(appid: number): Promise<void>;
     };
@@ -117,7 +126,7 @@ export interface PanelContext {
     };
 }
 
-export type AccountService = 'igdb' | 'screenscraper' | 'steamgriddb' | 'retroachievements';
+export type AccountService = 'igdb' | 'screenscraper' | 'steamgriddb' | 'retroachievements' | 'vndb';
 
 /** Structural copy of app/service-check.ts CheckResult. `failure`: refused (Retry will not help), or timeout, busy, offline, server, error. */
 export interface AccountCheck {
@@ -167,6 +176,8 @@ const INERT: PanelContext = {
         validateAll: async () => ({ confirmed: [], skipped: 0, failed: {} }),
     },
     editor: {
+        peek: (appid) => ({ appid, title: String(appid), metadata: { appid, title: String(appid) }, hasMetadata: false, custom: false, linked: null, link: null, rejected: [], incomplete: true }),
+        lookup: async () => {},
         load: async (appid) => ({ appid, title: String(appid), metadata: { appid, title: String(appid) }, hasMetadata: false, custom: false, linked: null, link: null, rejected: [] }),
         save: async () => {},
         revert: async () => {},
@@ -178,6 +189,9 @@ const INERT: PanelContext = {
         searchIgdb: async () => ({ candidates: [], error: 'not ready' }),
         previewIgdb: async () => ({ error: 'not ready' }),
         previewScreenscraper: async () => ({ error: 'not ready' }),
+        linkVndb: async () => ({ error: 'not ready' }),
+        searchVndb: async () => ({ candidates: [], error: 'not ready' }),
+        previewVndb: async () => ({ error: 'not ready' }),
         deleteMetadata: async () => {},
     },
     accounts: { check: async () => ({ ok: false, failure: 'error', message: 'Not ready yet, try again.' }) },

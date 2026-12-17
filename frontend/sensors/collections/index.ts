@@ -6,8 +6,12 @@
  *  cloud-storage callback; before that, reading userCollections / uncategorizedCollection throws
  *  inside a keepAlive computed and poisons it for the session (see plan). */
 export function isCollectionStoreReady(store: any): boolean {
-    const m = store?.m_mapCollectionsFromStorage;
-    return !!m && typeof m.values === 'function';
+    try {
+        const m = store?.m_mapCollectionsFromStorage;
+        return !!m && typeof m.values === 'function';
+    } catch {
+        return false; // a store this Steam build changed: not ready, and never a throw
+    }
 }
 /** userCollections only when ready; never throws. */
 export function readUserCollections(store: any): any[] | undefined {

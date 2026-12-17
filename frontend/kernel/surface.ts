@@ -69,6 +69,13 @@ export function assertDisjointTouches(surfaces: Pick<Surface, "id" | "touches">[
     }
 }
 
+/** The error with the place it came from (file and line of the first frame, no directory): what a log needs to find it. */
+function describe(err: unknown): string {
+    const stack = (err as { stack?: unknown } | null)?.stack;
+    const at = typeof stack === "string" ? /([^\\/\s()]+:\d+:\d+)\)?\s*$/m.exec(stack.split("\n").slice(1).join("\n"))?.[1] : undefined;
+    return `${String(err).slice(0, 200)}${at ? ` at ${at}` : ""}`;
+}
+
 export function createSurfaceRunner(opts: SurfaceRunnerOptions): SurfaceRunner {
     const budget = opts.errorBudget ?? 5;
     const log = opts.log ?? (() => {});
@@ -78,8 +85,9 @@ export function createSurfaceRunner(opts: SurfaceRunnerOptions): SurfaceRunner {
     const fail = (s: Surface, err: unknown) => {
         const st = state.get(s.id)!;
         st.errors++;
-        st.lastError = String(err).slice(0, 300);
-        log("warn", `Surface "${s.id}" error ${st.errors}/${budget}`, err);
+        st.lastError = describe(err);
+        // No count in the text: the log keeps one line per distinct message, and the limit has its own line below.
+        log("warn", `Surface "${s.id}" failed`, err);
         if (st.errors >= budget && !st.disabled) {
             st.disabled = true;
             log("error", `Surface "${s.id}" exceeded its error budget; switched off until Steam restarts.`);

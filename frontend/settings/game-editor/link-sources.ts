@@ -6,7 +6,7 @@
 import { asList } from "../../kernel/lists";
 import { backend, type AchievementPackInfo, type StoreCandidate } from "../../ports/backend";
 import type { PanelContext } from "../context";
-import { hashLine, igdbChoice, igdbId, igdbQuery, ssId, steamChoice, steamQuery, type LinkChoice, type LinkSource } from "./link-wizard-state";
+import { hashLine, igdbChoice, igdbId, igdbQuery, ssId, steamChoice, steamQuery, vndbChoice, vndbId, vndbQuery, type LinkChoice, type LinkSource } from "./link-wizard-state";
 import { backend as storeBackend } from "../../third-party/backend";
 import { pushGame } from "../../third-party/push";
 import { pushLinked } from "../../third-party/live-unlocks";
@@ -90,7 +90,35 @@ export function gameDataSources(appid: number, editor: PanelContext["editor"], s
         },
     };
 
-    return [steam, igdb, screenscraper, ...stores.map((k) => storeGameSource(appid, k))];
+    const vndb: LinkSource = {
+        id: "vndb",
+        name: "VNDB",
+        fields: [{ label: "VNDB title, ID or URL", description: "A title, v2002, or the vndb.org/v… page address" }],
+        parse: (v) => vndbQuery(v[0] ?? ""),
+        async find(query) {
+            const id = vndbId(query);
+            const byId: LinkChoice[] = [];
+            let idError: string | undefined;
+            if (id !== undefined) {
+                const res = await editor.previewVndb(appid, id);
+                if (res.game) byId.push({ key: String(id), label: res.game.title, details: [res.game.details, `VNDB v${id}`].filter(Boolean).join(" · ") });
+                else idError = res.error;
+                if (query.length < 2 || /^https?:\/\//i.test(query) || /^v\d+$/i.test(query)) {
+                    return { choices: byId, error: res.game ? undefined : (idError ?? "VNDB did not return an entry.") };
+                }
+            }
+            const found = await editor.searchVndb(query);
+            const choices = [...byId, ...found.candidates.map(vndbChoice).filter((c) => c.key !== byId[0]?.key)];
+            if (choices.length === 0) return { choices, error: found.error ?? "No VNDB entry has this title or id." };
+            return { choices };
+        },
+        async save(choice) {
+            const res = await editor.linkVndb(appid, Number(choice.key), choice.label);
+            return res.error ? { error: res.error } : { message: `Linked to VNDB v${choice.key} (${choice.label}).` };
+        },
+    };
+
+    return [steam, igdb, screenscraper, vndb, ...stores.map((k) => storeGameSource(appid, k))];
 }
 
 /**

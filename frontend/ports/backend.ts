@@ -70,6 +70,8 @@ export interface SetupProposal {
     igdb_name?: string;
     ss_id?: number;
     ss_name?: string;
+    vndb_id?: number;
+    vndb_name?: string;
     ra_game_id?: number;
     ra_title?: string;
     /** "hash" or "title". */
@@ -92,6 +94,7 @@ export interface SetupChoice {
     steam_appid?: number;
     igdb_id?: number;
     ss_id?: number;
+    vndb_id?: number;
     ra_game_id?: number;
     /** "ra", "steam", a pack, or "none" (the user said the game has none). */
     achievements?: string;
@@ -116,7 +119,7 @@ export interface SetupGame {
     source_issues?: WireList<string>;
     choice?: SetupChoice;
     proposal?: SetupProposal;
-    metadata?: { title?: string; igdb_id?: number; ss_id?: number };
+    metadata?: { title?: string; igdb_id?: number; ss_id?: number; vndb_id?: number };
     /** The game's stored achievement source, if any. */
     achievements?: string;
     warnings?: WireList<string>;
@@ -150,6 +153,7 @@ export interface ProviderStatus {
     has_sgdb: boolean;
     has_screenscraper?: boolean;
     has_retroachievements?: boolean;
+    has_vndb?: boolean;
     status: "ready" | "needs_credentials";
     db_count: number;
 }
@@ -231,6 +235,8 @@ export interface FreshContext {
     allowWeb?: boolean;
     /** Metadata only (M5d): screenscraperEnabled and allowed by routing. */
     allowScreenscraper?: boolean;
+    /** Metadata, artwork, and media: vndbEnabled and allowed by routing. */
+    allowVndb?: boolean;
     /** Metadata and artwork: the identity the frontend already knows. An "ok" result with no
      *  native match is never persisted, so the backend cannot recover it from disk. */
     identity?: Part<Identity>;
@@ -250,6 +256,8 @@ export interface FreshContext {
     igdb_id?: number;
     /** Media only: the ScreenScraper game id when linked by hand or stored in metadata. */
     ss_id?: number;
+    /** Media only: the VNDB visual novel id when linked or stored in metadata. */
+    vndb_id?: number;
     /** Media only (ADR-0051): setting mediaCacheDays; more than 0 counts this page open for the disk cache. */
     cacheDays?: number;
 }
@@ -295,6 +303,14 @@ const ALL_RECORDS_PAGE_BYTES = 3_000_000;
 /** One game of an IGDB title search (IgdbSearch). */
 export interface IgdbCandidate {
     igdb_id: number;
+    name: string;
+    year?: number;
+    platforms?: string[];
+}
+
+/** One entry of a VNDB title search (VndbSearch). */
+export interface VndbCandidate {
+    vndb_id: number;
     name: string;
     year?: number;
     platforms?: string[];
@@ -503,7 +519,7 @@ export const backend = {
         return call<ProviderStatus>("GetStatus");
     },
     /** Settings: one small request to the service with the saved account; `message` says why when it is refused. */
-    testService(service: "igdb" | "screenscraper" | "steamgriddb" | "retroachievements") {
+    testService(service: "igdb" | "screenscraper" | "steamgriddb" | "retroachievements" | "vndb") {
         return call<{ ok?: boolean; message?: string; error?: string }>("TestServiceConnection", { service });
     },
     saveServiceCredentials(credentials: Record<string, string>) {
@@ -536,8 +552,8 @@ export const backend = {
     steamStoreGetState() {
         return call<StoreState>("SteamStoreGetState");
     },
-    steamStoreGetMapping(appid: number) {
-        return call<{ mapping: StoreMapping | null; rejected: number[]; applied: StoreApplied | null }>("SteamStoreGetMapping", { appid });
+    steamStoreGetMapping(appid: number, opts?: CallOptions) {
+        return call<{ mapping: StoreMapping | null; rejected: number[]; applied: StoreApplied | null }>("SteamStoreGetMapping", { appid }, opts);
     },
     steamStoreSetMapping(appid: number, steam_appid: number, name?: string) {
         return call<{ mapping?: StoreMapping; error?: string }>("SteamStoreSetMapping", { appid, steam_appid, name });
@@ -617,5 +633,13 @@ export const backend = {
     /** `preview`: return the game without saving it (the user confirms first, ADR-0079). */
     screenscraperLink(appid: number, ss_id: number, title?: string, preview?: boolean) {
         return call<{ ok?: boolean; preview?: boolean; metadata?: GameMetadata; error?: string }>("ScreenscraperLink", { appid, ss_id, title, preview });
+    },
+    /** `preview`: return the VNDB entry without saving it (the user confirms first, ADR-0079). */
+    vndbLink(appid: number, vndb_id: number, title?: string, preview?: boolean) {
+        return call<{ ok?: boolean; preview?: boolean; metadata?: GameMetadata; error?: string }>("VndbLink", { appid, vndb_id, title, preview });
+    },
+    /** The VNDB entries a title finds; nothing is saved. */
+    vndbSearch(title: string) {
+        return call<{ candidates?: VndbCandidate[]; error?: string }>("VndbSearch", { title });
     },
 };

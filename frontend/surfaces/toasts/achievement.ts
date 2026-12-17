@@ -1,7 +1,9 @@
 // Surface `toasts` (migration plan M3.6): Steam's native achievement toast through
 // NotificationStore.OnNotification. Moved from features/achievements/dispatcher.ts.
 import { logger } from "../../logger";
-import { steamRequire } from "../../steam/modules";
+import { findExports, moduleSystem, sourceOf, webpackModules } from "../../steam/module-table";
+import { foundOr, retryLater } from "../../steam/modules";
+import { declarePart } from "../../steam/parts";
 import { achievementIcon } from "../../steam/achievement-icon";
 import { deps } from "./deps";
 
@@ -20,55 +22,31 @@ let cachedProto: AchievementProtoResolution | undefined;
  * not on `Class.prototype` on current Steam builds (K17: checking there found nothing), so the class
  * is instantiated to look. The type id is the `ok` member of the notification-type enum export.
  */
+const PROTO = "CClientNotificationAchievement";
 function resolveAchievementProto(): AchievementProtoResolution | undefined {
-    if (cachedProto) return cachedProto;
+    return (cachedProto ??= retryLater(PROTO, findAchievementProto));
+}
 
-    const req = steamRequire();
-    if (!req || !req.m) return undefined;
-
-    for (const [id, factory] of Object.entries(req.m)) {
-        if (!factory) continue;
-        const src = factory.toString();
-        if (src.includes("achievement_id") && src.includes("global_achieved_pct")) {
-            try {
-                const mod = req(id) as Record<string, any>;
-                if (!mod) continue;
-
-                let ProtoClass: any;
-                let typeId = 5;
-
-                for (const key of Object.keys(mod)) {
-                    const val = mod[key];
-                    if (!ProtoClass && typeof val === "function" && typeof val.prototype?.getClassName === "function") {
-                        try {
-                            const probe = new val();
-                            if (
-                                typeof probe.set_achievement_id === "function" &&
-                                typeof probe.set_global_achieved_pct === "function"
-                            ) {
-                                ProtoClass = val;
-                            }
-                        } catch {
-                            /* not a message class we can construct: keep looking */
-                        }
-                    }
-                    if (val && typeof val === "object" && typeof val.ok === "number") {
-                        typeId = val.ok;
-                    }
-                }
-
-                if (ProtoClass) {
-                    cachedProto = { ProtoClass, typeId };
-                    return cachedProto;
-                }
-            } catch (err) {
-                logger.warn(`Failed evaluating achievement proto module ${id}:`, err);
-            }
-        }
+function findAchievementProto(): AchievementProtoResolution | undefined {
+    const isProto = (v: unknown): boolean => {
+        if (typeof v !== "function" || typeof v.prototype?.getClassName !== "function") return false;
+        if (!sourceOf(v).includes("achievement_id") && moduleSystem() === "vite") return false; // never construct a class we did not recognise
+        const probe = new (v as new () => any)();
+        return typeof probe.set_achievement_id === "function" && typeof probe.set_global_achieved_pct === "function";
+    };
+    const [module] = webpackModules((src) => src.includes("achievement_id") && src.includes("global_achieved_pct"));
+    const ProtoClass = findExports((src) => src.includes("achievement_id") && src.includes("global_achieved_pct"), isProto)[0] as any;
+    if (ProtoClass) {
+        // webpack: the type enum sits in the same module; its `ok` member is the achievement type. Elsewhere it is 5 (read live
+        // on 1797451042 from the store's own type table).
+        const typeId = Object.values(module ?? {}).map((v) => (v as { ok?: unknown } | null)?.ok).find((n) => typeof n === "number") as number | undefined;
+        return { ProtoClass, typeId: typeId ?? 5 };
     }
 
     return undefined;
 }
+
+declarePart("achievement-toast", "Steam's achievement pop-up for non-Steam games", () => foundOr(resolveAchievementProto(), PROTO));
 
 export interface ToastAchievementPayload {
     id: string;

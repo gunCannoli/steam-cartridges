@@ -14,7 +14,7 @@ export const DISTINCT_MAX = 20;
 /** Distinct lines for errors that merely reach the window: Steam's own scripts throw too, and must not use up the room for the lines above. */
 export const WINDOW_DISTINCT_MAX = 8;
 /** Distinct lines for the plugin's own `logger.warn` / `logger.error` notes ("could not patch X"): each has its own room too. */
-export const NOTE_DISTINCT_MAX = 12;
+export const NOTE_DISTINCT_MAX = 25;
 
 export interface ErrorSummary {
     name: string;
@@ -171,6 +171,7 @@ export function createRenderDiag(opts: RenderDiagOptions): RenderDiag {
     let total = 0;
     let suppressed = 0;
     let warnedFull = false;
+    let lastContext = "";
 
     const emit = (line: string) => {
         try {
@@ -200,7 +201,10 @@ export function createRenderDiag(opts: RenderDiagOptions): RenderDiag {
         emit(line(n));
         if (n === 1) {
             try {
-                emit(`context: ${opts.context()}`);
+                const context = opts.context();
+                // A broken Steam build raises several notes in a row: the same context once, so the causes keep the room.
+                if (context !== lastContext) emit(`context: ${context}`);
+                lastContext = context;
             } catch {
                 emit("context: unavailable");
             }

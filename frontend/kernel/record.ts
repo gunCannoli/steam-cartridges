@@ -24,7 +24,7 @@ export interface Part<T> {
 
 export interface Identity {
     native?: { appid: number; source: "manual" | "owned" | "search" };
-    web?: { igdb?: number; ra?: number; ss?: number; romHash?: string };
+    web?: { igdb?: number; ra?: number; ss?: number; vndb?: number; romHash?: string };
 }
 
 /**
@@ -91,6 +91,10 @@ export interface GameMetadata {
     igdb_id?: number;
     /** The ScreenScraper game the record came from (screenscraper_to_metadata, ScreenscraperLink). */
     ss_id?: number;
+    /** The VNDB visual novel ID the record came from (web_vndb, VndbLink). */
+    vndb_id?: number;
+    vndb_cover?: string;
+    vndb_hero?: string;
     matched_title?: string;
     short_description?: string;
     summary?: string;
@@ -108,8 +112,8 @@ export interface GameMetadata {
     /** Steam's own player + controller category ids (StoreItemCache); filtered by category-policy.ts. */
     store_category_ids?: number[];
     custom_override?: boolean;
-    /** The IGDB or ScreenScraper game the user linked (ADR-0087): refreshed from it by id, never searched by name. */
-    linked?: { source: "igdb" | "screenscraper"; id: number };
+    /** The IGDB, ScreenScraper, or VNDB entry the user linked (ADR-0087): refreshed from it by id, never searched by name. */
+    linked?: { source: "igdb" | "screenscraper" | "vndb"; id: number };
     /** Set by the Steam Store bucket. */
     source?: string;
     steam_appid?: number;
@@ -138,7 +142,7 @@ export function isFallbackMetadata(m: GameMetadata | null | undefined): boolean 
     if (!m || m.custom_override) return false;
     if ((m as { fallback?: boolean }).fallback === true) return true;
     const blank = (v?: unknown[] | string) => !v || v.length === 0;
-    return !m.igdb_id && !m.ss_id && !m.steam_appid && !m.source && !(m as { store_source?: string }).store_source &&
+    return !m.igdb_id && !m.ss_id && !m.vndb_id && !m.steam_appid && !m.source && !(m as { store_source?: string }).store_source &&
         blank(m.description) && blank(m.short_description) && blank(m.developers) && blank(m.publishers) && blank(m.genres);
 }
 
@@ -206,7 +210,7 @@ export interface MediaItem {
     /** "manual": a ScreenScraper PDF (features plan F2c), shown as a cover card and opened page by page. */
     kind: "video" | "screenshot" | "artwork" | "manual";
     /** Any other id: an extension's pushed media (ADR-0067: "epic", "xbox"), public URLs like IGDB's. */
-    source: "igdb" | "screenscraper" | (string & {});
+    source: "igdb" | "screenscraper" | "vndb" | (string & {});
     /** A video's YouTube id. */
     youtube?: string;
     /** Public full-size and preview URLs (IGDB, Epic, Xbox). A ScreenScraper item has none: its image is fetched by `key` into the media bin. */
@@ -224,6 +228,7 @@ export interface CommunityMedia {
     items: MediaItem[];
     igdb_id?: number;
     ss_id?: number;
+    vndb_id?: number;
 }
 /** What the backend recorded as written for a shortcut's art (steam_store.json applied_artwork). */
 export interface StoreApplied {

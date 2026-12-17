@@ -184,6 +184,21 @@ export const NATIVE_SIGNATURES: [RedirectKind, SourceNeedle[]][] = [
     ['event', [{ literal: 'LibraryAppPartnerEventsPage unmounting' }, 'LoadAdjacentPartnerEvents']],
 ];
 
+/** More matches than this means the signature went generic: the section is left alone. */
+export const MAX_NATIVE_COMPONENTS = 4;
+
+/**
+ * The same four sections on a Vite build, where only single functions can be told apart: the components that take the appid, by
+ * their props (kept by minification) and localisation tokens. `source` has its quotes as `"`. Read on Steam 1797451042.
+ */
+export function isNativeComponent(kind: RedirectKind, source: string, props: ReadonlySet<string>): boolean {
+    const takes = (...names: string[]) => names.every((n) => props.has(n));
+    if (kind === 'links') return takes('overview', 'details', 'workshopVisible', 'marketPresence');
+    if (kind === 'friends') return source.includes('unAppID') && /"#AppDetails_(FriendsInGameNow_Short|FriendsSection_Title)"/.test(source);
+    if (kind === 'community') return source.includes('"#AppDetails_SectionTitle_Community"') && source.includes('LoadAdditionalContent');
+    return takes('appid', 'initialEventID');
+}
+
 /** Does a module's source hold every needle? */
 export function sourceMatches(src: string, needles: readonly SourceNeedle[]): boolean {
     return needles.every((n) =>

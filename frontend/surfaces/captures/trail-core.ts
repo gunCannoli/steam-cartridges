@@ -1,10 +1,9 @@
-// Pure helpers of the screenshot trail (trail.ts): no imports, so a test can load them alone.
-//
-// Steam's class names keep a readable part next to the hashed one ("_1Rcrr7lch16ywlLssEXZEJ FocusedScreenshotError"),
-// so a `.Name` selector finds them across builds. Names read from Steam 1794536281 (modules 71729 and 68854).
+// Pure helpers of the screenshot trail (trail.ts). Steam's elements are found by the readable name of their class, which
+// steam/class-names.ts turns into a selector for this build. Names read from Steam 1794536281 (modules 71729 and 68854).
+import { classSelector } from "../../steam/class-names.ts";
 
 /** The Post-Game Summary's container on a game's page. */
-export const SUMMARY_SELECTOR = ".GamePlaySummaryContainer";
+export const summarySelector = (): string => classSelector("GamePlaySummaryContainer");
 
 /** What Steam's screenshot viewer (module 33472) is drawing in one document. */
 export type ViewerState = "shown" | "error" | "loading" | "image-broken" | "image-pending" | "none";
@@ -21,9 +20,9 @@ interface DocLike {
 export function viewerState(doc: DocLike | null | undefined): ViewerState {
     try {
         if (!doc) return "none";
-        if (doc.querySelector(".FocusedScreenshotError")) return "error";
-        if (doc.querySelector(".FocusedScreenshotSkeleton")) return "loading";
-        const img = doc.querySelector("img.FocusedScreenshot");
+        if (doc.querySelector(classSelector("FocusedScreenshotError"))) return "error";
+        if (doc.querySelector(classSelector("FocusedScreenshotSkeleton"))) return "loading";
+        const img = doc.querySelector(`img${classSelector("FocusedScreenshot")}`);
         if (img) {
             if (img.complete === true && img.naturalWidth > 0) return "shown";
             if (img.complete === true) return "image-broken";
@@ -52,7 +51,7 @@ export function drawnInSummary(doc: DocLike | null | undefined, url: unknown): b
     const name = fileName(url);
     if (!doc || !name) return false;
     try {
-        const box = doc.querySelector(SUMMARY_SELECTOR);
+        const box = doc.querySelector(summarySelector());
         const imgs = box?.querySelectorAll?.("img") ?? [];
         for (let i = 0; i < imgs.length; i++) {
             const src = imgs[i]?.currentSrc || imgs[i]?.src || "";

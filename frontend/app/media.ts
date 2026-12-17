@@ -20,6 +20,8 @@ export interface MediaDeps {
     allowWeb(appid: ShortcutId): boolean;
     /** services.screenscraperEnabled and the routing service check for "screenscraper". */
     allowScreenscraper(appid: ShortcutId): boolean;
+    /** services.vndbEnabled and the routing service check for "vndb". */
+    allowVndb?(appid: ShortcutId): boolean;
     /** Settings communityShowTrailers / communityShowArtworks. */
     toggles(): MediaToggles;
     /** ports/image objectUrl: base64 bytes -> a blob: URL, or null. */
@@ -80,8 +82,10 @@ export function createMedia(deps: MediaDeps): MediaResolver {
             identity,
             igdb_id: deps.records.get(appid)?.metadata?.data?.igdb_id,
             ss_id: deps.records.get(appid)?.metadata?.data?.ss_id,
+            vndb_id: deps.records.get(appid)?.metadata?.data?.vndb_id,
             allowWeb: deps.allowWeb(appid),
             allowScreenscraper: deps.allowScreenscraper(appid),
+            allowVndb: deps.allowVndb?.(appid) ?? false,
             cacheDays: cacheDays(),
         }, { lane: "media" }); // community content may be slow; it never holds the page's own data (ADR-0060)
         const raw = res.error ? undefined : (res.parts.media as Part<CommunityMedia> | undefined);

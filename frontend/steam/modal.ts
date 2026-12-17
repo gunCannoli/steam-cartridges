@@ -8,50 +8,21 @@
 import { cloneElement, createElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { showModal as millenniumShowModal, type ShowModalProps } from "@steambrew/client";
 import { logger } from "../logger";
-import { steamRequire } from "./modules";
+import { findExports, sourceOf } from "./module-table";
+import { declarePart } from "./parts";
 
 type SteamShowModal = (modal: ReactElement, parent: EventTarget, props: ShowModalProps) => unknown;
 type ConfigRoot = ComponentType<{ IN_DESKTOPUI?: boolean; IN_GAMEPADUI?: boolean; children?: ReactNode }>;
 
 let steamShowModal: SteamShowModal | null | undefined;
 let configRoot: ConfigRoot | null | undefined;
-
-/** The exports of Steam's modules whose source passes `sourceFilter` and that pass `predicate`. */
-function findExports(sourceFilter: (src: string) => boolean, predicate: (value: unknown) => boolean): unknown[] {
-    const req = steamRequire();
-    if (!req) return [];
-    const found: unknown[] = [];
-    for (const id of Object.keys(req.m)) {
-        let src: string;
-        try {
-            src = String(req.m[id]);
-        } catch {
-            continue;
-        }
-        if (!sourceFilter(src)) continue;
-        let mod: unknown;
-        try {
-            mod = req(id);
-        } catch {
-            continue;
-        }
-        if (!mod || typeof mod !== "object") continue;
-        for (const value of Object.values(mod as Record<string, unknown>)) {
-            try {
-                if (predicate(value)) found.push(value);
-            } catch {
-                /* a throwing getter is just not a match */
-            }
-        }
-    }
-    return found;
-}
+let configRootHits = 0;
 
 function resolveShowModal(): SteamShowModal | null {
     if (steamShowModal !== undefined) return steamShowModal;
     const hits = findExports(
         (src) => src.includes("RequestModalMeasure") && src.includes("bNeverPopOut"),
-        (v) => typeof v === "function" && v.toString().includes("bNeverPopOut") && v.toString().includes("popupWidth"),
+        (v) => typeof v === "function" && sourceOf(v).includes("bNeverPopOut") && sourceOf(v).includes("popupWidth"),
     );
     steamShowModal = (hits[0] as SteamShowModal | undefined) ?? null;
     if (!steamShowModal) logger.warn("Steam's showModal not found; using Millennium's (the popup opens at the default size).");
@@ -62,12 +33,16 @@ function resolveConfigRoot(): ConfigRoot | null {
     if (configRoot !== undefined) return configRoot;
     const hits = findExports(
         (src) => src.includes("ConfigContext without a provider"),
-        (v) => typeof v === "function" && /IN_DESKTOPUI/.test(v.toString()) && /\.Provider/.test(v.toString()),
+        (v) => typeof v === "function" && /IN_DESKTOPUI/.test(sourceOf(v)) && /\.Provider/.test(sourceOf(v)),
     );
+    configRootHits = hits.length;
     configRoot = hits.length === 1 ? (hits[0] as ConfigRoot) : null;
     if (!configRoot) logger.warn(`Steam's ConfigContextRoot resolved to ${hits.length} candidates; dialogs open without it.`);
     return configRoot;
 }
+
+declarePart("show-modal", "Plugin windows at the right size", () => resolveShowModal() !== null || "no function reads both bNeverPopOut and popupWidth");
+declarePart("config-root", "Plugin windows", () => resolveConfigRoot() !== null || `${configRootHits} functions read IN_DESKTOPUI and render a Provider, need 1`);
 
 /** The dialog inside Steam's config context (desktop: Millennium's settings live there), passing on `closeModal`. */
 function withConfig(modal: ReactElement, root: ConfigRoot): ReactElement {

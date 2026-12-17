@@ -31,6 +31,10 @@ export interface BootState {
     alive?: number;
     /** Feature errors counted by `alive`. */
     errors?: number;
+    /** The Steam client build of this start. */
+    build?: string;
+    /** No start has ended well on `build` yet. */
+    newBuild?: boolean;
 }
 
 export type PreviousBoot =
@@ -91,18 +95,34 @@ export function describePrevious(p: PreviousBoot): string {
     }
 }
 
-/** Call once at plugin start. Returns whether to start in safe mode, the bad-boot count, and how the last start ended. */
-export function beginBoot(store: KeyValue, now = Date.now()): { safeMode: boolean; unclean: number; previous: PreviousBoot } {
+export interface Boot {
+    safeMode: boolean;
+    unclean: number;
+    previous: PreviousBoot;
+    /** Steam was updated since the last recorded start. */
+    updatedFrom?: string;
+}
+
+/**
+ * Call once at plugin start. Returns whether to start in safe mode, the bad-boot count, and how the last start ended.
+ * Two bad starts in a row switch safe mode on; after a Steam update one is enough, when it never reached ready: the plugin then most
+ * likely hangs on the new build, and the user should meet that once (ADR-0136).
+ */
+export function beginBoot(store: KeyValue, now = Date.now(), build?: string): Boot {
     const prev = read(store);
     const previous = judgePrevious(prev);
     const unclean = previous.verdict === "unclean" ? (prev?.unclean ?? 0) + 1 : 0;
-    write(store, { pending: true, unclean, at: now });
-    return { safeMode: unclean >= UNCLEAN_LIMIT, unclean, previous };
+    const updatedFrom = build && prev?.build && prev.build !== build ? prev.build : undefined;
+    const sameNewBuild = build !== undefined && prev?.build === build && prev.newBuild === true;
+    const hungOnNewBuild = sameNewBuild && previous.verdict === "unclean" && !previous.reachedReady;
+    const newBuild = updatedFrom !== undefined || (sameNewBuild && previous.verdict === "unclean");
+    write(store, { pending: true, unclean, at: now, build: build ?? prev?.build, newBuild });
+    return { safeMode: unclean >= UNCLEAN_LIMIT || hungOnNewBuild, unclean, previous, updatedFrom };
 }
 
 /** Call after HEALTHY_AFTER_MS with no feature errors, and on a clean shutdown. */
 export function markHealthy(store: KeyValue, now = Date.now()): void {
-    write(store, { pending: false, unclean: 0, at: now });
+    write(store, { pending: false, unclean: 0, at: now, build: read(store)?.build });
 }
 
 function patch(store: KeyValue, fields: Partial<BootState>): void {

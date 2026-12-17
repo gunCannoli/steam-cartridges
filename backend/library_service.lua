@@ -25,6 +25,8 @@ M.deps = {
   steam_details = nil, -- fun(steam_appid) -> metadata | nil ; nil = appdetails fetch + to_metadata
   igdb = nil,         -- fun(appid, title, info, names) -> metadata | nil ; nil = web_igdb.fetch_game_metadata
   screenscraper = nil, -- fun(appid, title, info) -> metadata | nil ; nil = screenscraper_media.jeu_for -> metadata
+  vndb = nil,         -- fun(appid, title, info, names) -> metadata | nil ; nil = web_vndb.fetch_game_metadata
+  vn_detect = nil,    -- fun(entry) -> { is_vn, engine?, label? } ; nil = vn_detect.detect
   store_match = nil,  -- fun(entry) -> { kind, key, title, by } | nil ; nil = store_service.match_entry
   now = function() return os.time() end,
 }
@@ -183,6 +185,28 @@ local function screenscraper_lookup(appid, title, info)
   return require("metadata_service").screenscraper_to_metadata(jeu, appid, title)
 end
 
+local function vn_detect_entry(entry)
+  local fn = M.deps.vn_detect or require("vn_detect").detect
+  local ok, res = pcall(fn, entry)
+  if ok and type(res) == "table" then return res end
+  return { is_vn = false }
+end
+
+local function vndb_lookup(appid, title, info, names)
+  if M.deps.vndb then
+    searched_web = true
+    local meta = M.deps.vndb(appid, title, info, names)
+    if meta then return meta end
+    return nil, "miss"
+  end
+  local on, why = source_on("vndbEnabled")
+  if not on then return nil, why end
+  searched_web = true
+  local meta = require("web_vndb").fetch_game_metadata(appid, title, info, names)
+  if meta then return meta end
+  return nil, "miss"
+end
+
 --- The Steam game's store details for the card the user confirms (a search hit names the game only).
 --- Lookups only: nothing stored but the proposal. Never throws (a miss leaves the hit as is).
 local function steam_details(steam_appid)
@@ -291,7 +315,7 @@ local function row(e, collections)
     choice = choice,
     proposal = proposal or nil,
     store = sm,
-    metadata = meta and { title = meta.matched_title or meta.title, igdb_id = meta.igdb_id, ss_id = meta.ss_id } or nil,
+    metadata = meta and { title = meta.matched_title or meta.title, igdb_id = meta.igdb_id, ss_id = meta.ss_id, vndb_id = meta.vndb_id } or nil,
     achievements = ach_source,
   }
 end
@@ -351,6 +375,7 @@ local ISSUE_SOURCES = {
   { "ScreenScraper", { "screenscraper" } },
   { "RetroAchievements", { "retroachievements" } },
   { "IGDB", { "igdb" } },
+  { "VNDB", { "vndb" } },
   { "Steam's store", { "steam-store", "steam-web", "steam-appdetails" } },
 }
 
@@ -487,6 +512,24 @@ function M.detect(appid, collection_names, forced_platform)
       if ss_taken then
         p.ss_id, p.ss_name, p.year = ss.ss_id, ss.matched_title or ss.title, year_of(ss.release_date) or p.year
         p.platforms, p.genres, p.franchises, p.developers = ss.platforms, ss.genres or p.genres, ss.franchises, ss.developers or p.developers
+        attempts[#attempts + 1] = "vndb=skipped:ss-hit"
+      else
+        local vn_info = vn_detect_entry(e)
+        if vn_info.is_vn then
+          local ok_v, vmeta, v_why = pcall(vndb_lookup, appid, title, info, p.ra_title and { p.ra_title } or nil)
+          local vndb_taken = ok_v and vmeta and vmeta.vndb_id and not proposals.is_rejected(appid, "vndb:" .. tostring(vmeta.vndb_id))
+          if not ok_v then attempts[#attempts + 1] = "vndb=error:" .. tostring(vmeta):sub(1, 60)
+          elseif vmeta == nil then attempts[#attempts + 1] = "vndb=" .. tostring(v_why or "miss")
+          elseif vmeta.vndb_id and proposals.is_rejected(appid, "vndb:" .. tostring(vmeta.vndb_id)) then attempts[#attempts + 1] = "vndb=rejected:" .. tostring(vmeta.vndb_id)
+          elseif vmeta.vndb_id then attempts[#attempts + 1] = "vndb=hit:v" .. tostring(vmeta.vndb_id)
+          else attempts[#attempts + 1] = "vndb=miss" end
+          if vndb_taken then
+            p.vndb_id, p.vndb_name, p.year = vmeta.vndb_id, vmeta.matched_title or vmeta.title, year_of(vmeta.release_date) or p.year
+            p.platforms, p.genres, p.developers = vmeta.platform_names or vmeta.platforms, vmeta.genres or p.genres, vmeta.developers or p.developers
+          end
+        else
+          attempts[#attempts + 1] = "vndb=skipped:no-vn-marker"
+        end
       end
     end
   end
@@ -494,6 +537,7 @@ function M.detect(appid, collection_names, forced_platform)
   if p.steam_appid then
     attempts[#attempts + 1] = "igdb=skipped:steam-hit"
     attempts[#attempts + 1] = "ss=skipped:steam-hit"
+    attempts[#attempts + 1] = "vndb=skipped:steam-hit"
   end
 
   if not ra_taken then
@@ -517,8 +561,12 @@ function M.detect(appid, collection_names, forced_platform)
       p.year = p.year or info.year
     end
   end
-  p.title = p.steam_name or p.igdb_name or p.ss_name or p.ra_title or p.store_title
+  p.title = p.steam_name or p.igdb_name or p.ss_name or p.vndb_name or p.ra_title or p.store_title
   p.signals = signal_lines(v)
+  local vn_sig = vn_detect_entry(e)
+  if vn_sig.is_vn and vn_sig.label then
+    p.signals[#p.signals + 1] = "VN engine: " .. vn_sig.label
+  end
   -- Infer platform from metadata release list when unknown or ambiguous console (ADR-0086).
   if not p.platform and type(p.platforms) == "table" then
     for _, name in ipairs(p.platforms) do
@@ -568,7 +616,7 @@ function M.detect_all(appids, collections)
 
   -- If stubs are set (unit test environment) or parallel_http unavailable, fall back sequentially
   local phttp_ok, phttp = pcall(require, "parallel_http")
-  if M.deps.ra or M.deps.steam or M.deps.igdb or M.deps.screenscraper or not phttp_ok or not phttp.is_available() then
+  if M.deps.ra or M.deps.steam or M.deps.igdb or M.deps.screenscraper or M.deps.vndb or M.deps.vn_detect or not phttp_ok or not phttp.is_available() then
     local out = {}
     for _, id in ipairs(appids) do
       out[#out + 1] = M.detect(id, collections)
@@ -750,6 +798,63 @@ function M.detect_all(appids, collections)
           local ok_j, data = pcall(json.decode, res.body)
           if ok_j and type(data) == "table" and data.response and data.response.jeu then
             ss.put_jeu(num_appid, data.response.jeu)
+            if contexts[num_appid] then contexts[num_appid].has_meta = true end
+          end
+        end
+      end
+    end
+  end
+
+  -- Stage 4: VNDB for remaining games with deterministic VN engine markers
+  if source_on("vndbEnabled") then
+    local web_vndb = require("web_vndb")
+    local vndb_reqs = {}
+    local vndb_fields = "id, title, alttitle, titles{lang,title,official,main}, aliases, released, description, rating, votecount, platforms, image{url,sexual,violence,dims}, screenshots{url,thumbnail,sexual,violence,dims}, developers{id,name,original}, tags{name,rating,spoiler,category}"
+    for _, raw_id in ipairs(appids) do
+      local appid = unsigned(raw_id)
+      local ctx = contexts[appid]
+      if ctx and not ctx.has_meta and ctx.v and ctx.v.state ~= "steam" and ctx.v.platform ~= "steam" and vn_detect_entry(ctx.e).is_vn then
+        local clean_t = web_vndb._clean_title(ctx.title or "")
+        if clean_t ~= "" then
+          vndb_reqs[#vndb_reqs + 1] = {
+            id = "vndb:" .. tostring(appid),
+            url = "https://api.vndb.org/kana/vn",
+            method = "POST",
+            headers = {
+              ["Content-Type"] = "application/json",
+              ["Accept"] = "application/json",
+              ["User-Agent"] = "steam-cartridges/1.0",
+            },
+            data = json.encode({
+              filters = { "search", "=", clean_t },
+              fields = vndb_fields,
+              sort = "searchrank",
+              results = 15,
+            }),
+          }
+        end
+      end
+    end
+    if #vndb_reqs > 0 then
+      local vndb_res = phttp.execute(vndb_reqs, { concurrency = 2, timeout = 12 })
+      for id, res in pairs(vndb_res) do
+        local s_appid = id:match("^vndb:(%d+)$")
+        local num_appid = tonumber(s_appid)
+        if res.status == 200 and res.body and num_appid and contexts[num_appid] then
+          local ok_j, data = pcall(json.decode, res.body)
+          if ok_j and type(data) == "table" and type(data.results) == "table" and #data.results > 0 then
+            local shortcut_info = {
+              platform = contexts[num_appid].v.platform or (contexts[num_appid].v.candidates and contexts[num_appid].v.candidates[1]),
+              exe = contexts[num_appid].e.exe,
+              launch_options = contexts[num_appid].e.launch_options,
+              tags = contexts[num_appid].e.tags,
+            }
+            local best = web_vndb.pick_best_candidate(data.results, contexts[num_appid].title, shortcut_info)
+            if best then
+              local meta = web_vndb.to_consolidated_metadata(num_appid, contexts[num_appid].title, best)
+              web_vndb.put_cached_metadata(num_appid, meta)
+              contexts[num_appid].has_meta = true
+            end
           end
         end
       end
@@ -814,6 +919,12 @@ local function apply_proposal(appid, p, entry, pre_meta, defer_fetch)
       local r = metadata.link_screenscraper(appid, p.ss_id, p.ss_name)
       if r.error then return nil, r.error end
       choice.ss_id = p.ss_id
+    elseif p.vndb_id then
+      if not pre_meta then
+        local r = metadata.link_vndb(appid, p.vndb_id, p.vndb_name)
+        if r.error then return nil, r.error end
+      end
+      choice.vndb_id = p.vndb_id
     end
     if p.ra_game_id then
       local ok_v, verr = ra_hash_ok(entry, p.ra_game_id)
@@ -854,7 +965,7 @@ local function current_links(appid)
   local mapping = require("steam_store_store").get(appid).mapping
   if mapping then choice.steam_appid, choice.platform = mapping.steam_appid, "steam" end
   local meta = require("web_metadata_db").get(appid)
-  if meta then choice.igdb_id, choice.ss_id = meta.igdb_id, meta.ss_id end
+  if meta then choice.igdb_id, choice.ss_id, choice.vndb_id = meta.igdb_id, meta.ss_id, meta.vndb_id end
   pcall(function()
     local st = require("achievements_store").get_state(appid)
     local id = st and st.schema_appid
@@ -910,6 +1021,7 @@ function M.validate(appid, answer, collection_names)
       if p.steam_appid then proposals.reject(appid, "steam:" .. tostring(p.steam_appid)) end
       if p.igdb_id then proposals.reject(appid, "igdb:" .. tostring(p.igdb_id)) end
       if p.ss_id then proposals.reject(appid, "ss:" .. tostring(p.ss_id)) end
+      if p.vndb_id then proposals.reject(appid, "vndb:" .. tostring(p.vndb_id)) end
       if p.ra_game_id then proposals.reject(appid, "ra:" .. tostring(p.ra_game_id)) end
     end
     proposals.set_proposal(appid, false, now)
@@ -956,8 +1068,9 @@ function M.validate_all(appids)
   local seen = {}
   local any_confirmed = false
 
-  -- Pre-batch IGDB queries across the chunk in 1 network request
+  -- Pre-batch IGDB and VNDB queries across the chunk
   local igdb_batch = {}
+  local vndb_batch = {}
   for _, id in ipairs(type(appids) == "table" and appids or {}) do
     local appid = unsigned(id)
     if appid and not seen[appid] then
@@ -965,8 +1078,12 @@ function M.validate_all(appids)
       local e = entry_of(appid)
       local p = e and proposals.proposal(appid)
       if e and type(p) == "table" and not choices.get(appid) then
-        if p.igdb_id and not (p.steam_appid and (p.state == "steam" or p.state == "steam-proposed")) then
-          igdb_batch[#igdb_batch + 1] = { appid = appid, igdb_id = p.igdb_id, raw_title = p.igdb_name }
+        if not (p.steam_appid and (p.state == "steam" or p.state == "steam-proposed")) then
+          if p.igdb_id then
+            igdb_batch[#igdb_batch + 1] = { appid = appid, igdb_id = p.igdb_id, raw_title = p.igdb_name }
+          elseif p.vndb_id then
+            vndb_batch[#vndb_batch + 1] = { appid = appid, vndb_id = p.vndb_id, raw_title = p.vndb_name }
+          end
         end
       end
     end
@@ -975,7 +1092,15 @@ function M.validate_all(appids)
   local batched_metas = {}
   if #igdb_batch > 0 then
     local ok_m, mres = pcall(require("metadata_service").link_igdb_batch, igdb_batch)
-    if ok_m and type(mres) == "table" then batched_metas = mres end
+    if ok_m and type(mres) == "table" then
+      for k, v in pairs(mres) do batched_metas[k] = v end
+    end
+  end
+  if #vndb_batch > 0 then
+    local ok_v, vres = pcall(require("metadata_service").link_vndb_batch, vndb_batch)
+    if ok_v and type(vres) == "table" then
+      for k, v in pairs(vres) do batched_metas[k] = v end
+    end
   end
 
   seen = {}

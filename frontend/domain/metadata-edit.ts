@@ -175,3 +175,11 @@ export function applyDraft(original: GameMetadata, draft: MetadataDraft): GameMe
     if (ids) next.store_category_ids = [...new Set(ids)].sort((a, b) => a - b);
     return next;
 }
+
+/** `draft` was started from `base`; newer data `next` arrived meanwhile: what the user changed stays, everything else follows `next`. */
+export function rebaseDraft(base: MetadataDraft, draft: MetadataDraft, next: MetadataDraft): MetadataDraft {
+    const out: MetadataDraft = { ...next, players: { ...next.players } };
+    for (const { key } of EDITABLE_FIELDS) if (draft[key] !== base[key]) out[key] = draft[key];
+    for (const { flag } of PLAYER_FLAGS) if (draft.players[flag] !== base.players[flag]) out.players[flag] = draft.players[flag];
+    return out;
+}

@@ -40,9 +40,13 @@ export function installViewSensor(bus: EventBus): void {
     });
 
     let gamepadWindows = 0;
-    watchGamepadAppid((appid) => {
-        if (gamepadWindows > 0) tracker.sighting(appid);
-    });
+    try {
+        watchGamepadAppid((appid) => {
+            if (gamepadWindows > 0) tracker.sighting(appid);
+        });
+    } catch (err) {
+        logger.warn("Big Picture's game page is not seen in this Steam build; the desktop page still is.", err);
+    }
 
     onPopupCreate((_popup, type) => {
         if (type === PopupType.Desktop) {

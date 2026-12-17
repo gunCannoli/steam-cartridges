@@ -26,7 +26,7 @@ export function PlaytimeCard({ appid }: { appid: number }) {
                 if (!live || !adopted) return;
                 setEntry(adopted);
                 setText(formatHours(adopted.minutes));
-            });
+            }).catch(() => undefined);
         }
         return () => {
             live = false;

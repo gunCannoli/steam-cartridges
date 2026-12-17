@@ -56,13 +56,17 @@ export function useLibraryIssues(only?: number): LibraryIssues {
     useSetting("routingRules");
     const [data, setData] = useState<Loaded>(() => (only === undefined ? cached : null) ?? EMPTY);
     const [loading, setLoading] = useState(only !== undefined || cached === null);
+    const [, setInferredSeen] = useState(0);
     const sync = useSyncProgress();
     const wasSyncing = useRef(sync.isSyncing);
 
     const refresh = useCallback(async () => {
         const next: Loaded = { metadata: {}, achievements: {}, storeData: {}, inferred: {} };
+        let read = true;
         try {
-            await ctx.controller.load();
+            // One game's page never waits for it (a background-lane call, behind every queued job): inputsOf asks inferredFor itself.
+            if (only === undefined) await ctx.controller.load();
+            else void ctx.controller.load().then(() => setInferredSeen((n) => n + 1)).catch(() => undefined);
             for (const sc of ctx.routing.listShortcuts()) {
                 if (only !== undefined && toUnsigned(sc.appid) !== toUnsigned(only)) continue;
                 const v = ctx.controller.inferredFor(sc.appid);
@@ -72,7 +76,7 @@ export function useLibraryIssues(only?: number): LibraryIssues {
             // the default setting applies
         }
         try {
-            const res = await backend.getAllRecords(only !== undefined ? { only } : undefined);
+            const res = await backend.getAllRecords(only !== undefined ? { only, lane: "view" } : undefined);
             for (const [key, parts] of Object.entries(res?.records ?? {})) {
                 const meta = parts?.metadata?.data as GameMetadata | undefined;
                 if (meta) next.metadata[key] = meta;
@@ -88,10 +92,10 @@ export function useLibraryIssues(only?: number): LibraryIssues {
                 }
             }
         } catch {
-            // keep what is shown
+            read = false; // keep what is shown
         }
-        if (only === undefined) cached = next;
-        setData(next);
+        if (only === undefined && read) cached = next;
+        setData((shown) => (read ? next : { ...shown, inferred: next.inferred }));
         setLoading(false);
     }, [ctx, only]);
 

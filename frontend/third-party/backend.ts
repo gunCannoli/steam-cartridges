@@ -3,8 +3,11 @@ import { call } from "../ports/transport";
 /** Calls nobody waits for: the host runs one call at a time, so a page the user opens goes first only when these are queued, not running. */
 const BACKGROUND_CALLS = new Set(["StoreLogReport", "StoreGameData", "StoreLogLine"]);
 
+/** Small disk reads an open page waits for (Properties > Cartridge): before anything else that is queued. */
+const VIEW_CALLS = new Set(["StoreShortcutLink"]);
+
 async function rawCall<R>(name: string, payload: object): Promise<R> {
-  return call<R>(name, payload as Record<string, unknown>, BACKGROUND_CALLS.has(name) ? { lane: "background" } : {});
+  return call<R>(name, payload as Record<string, unknown>, BACKGROUND_CALLS.has(name) ? { lane: "background" } : VIEW_CALLS.has(name) ? { lane: "view" } : {});
 }
 
 const failedCalls = new Set<string>();

@@ -39,6 +39,11 @@ interface Job {
 const queues: Record<Lane, Job[]> = { view: [], normal: [], media: [], background: [] };
 let running: { name: string; lane: Lane; startedAt: number } | null = null;
 
+/** The host gives up on a call after 30 s (knowledgebase), but not always: a call that never came back held every later one for
+ *  hours (a tester's 0.8.0-beta log, 2026-12-16). Past this, the caller gets an error and the queue moves on; a late answer is dropped. */
+export const CALL_DEADLINE_MS = 45_000;
+const overdueLogged = new Set<string>();
+
 const HISTORY = 200;
 const history: CallTiming[] = [];
 
@@ -86,18 +91,33 @@ function pump(): void {
   if (!job) return;
   const startedAt = Date.now();
   running = { name: job.name, lane: job.lane, startedAt };
+  let over = false;
   const finish = (ok: boolean) => {
+    over = true;
+    clearTimeout(deadline);
     history.push({ name: job.name, detail: detailOf(job.payload), lane: job.lane, queuedAt: job.queuedAt, startedAt, endedAt: Date.now(), ok });
     if (history.length > HISTORY) history.shift();
     running = null;
     pump();
   };
+  const deadline = setTimeout(() => {
+    if (over) return;
+    const seconds = Math.round((Date.now() - startedAt) / 1000);
+    job.reject(new Error(`no answer from the backend in ${seconds} s (${job.name})`));
+    finish(false);
+    if (job.name === "ClientLog" || overdueLogged.has(job.name)) return;
+    overdueLogged.add(job.name);
+    const waiting = LANES.map((l) => `${l}=${queues[l].length}`).join(" ");
+    call("ClientLog", { tag: "rpc", message: `${job.name}: no answer in ${seconds} s, the queue moved on (waiting: ${waiting})` }, { lane: "background" }).catch(() => undefined);
+  }, CALL_DEADLINE_MS);
   executeCall(job.name, job.payload).then(
     (value) => {
+      if (over) return;
       job.resolve(value);
       finish(true);
     },
     (err) => {
+      if (over) return;
       job.reject(err);
       finish(false);
     },

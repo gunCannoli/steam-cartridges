@@ -1,6 +1,9 @@
 import { findModuleByExport, findModuleExport } from '@steambrew/client';
 import { type MissRecord, nextMissRecord, shouldRetryMiss } from '../kernel/module-backoff';
+import { nearestByMethods } from '../kernel/nearest';
 import { logger } from '../logger';
+import { moduleCount, steamExports } from './module-table';
+import { declarePart } from './parts';
 
 /** Steam's react/jsx-runtime module: the one every jsx hook patches (steam/jsx-hook.ts, ADR-0041). */
 export interface JsxRuntime {
@@ -15,78 +18,51 @@ let cachedJsxRuntime: JsxRuntime | undefined;
  * The one lookup for every jsx hook (guardrail 3: one scanner); undefined until Steam has loaded it.
  */
 export function jsxRuntime(): JsxRuntime | undefined {
-  if (cachedJsxRuntime) return cachedJsxRuntime;
-  const found = findModuleByExport(
-    (moduleExport: unknown, exportName?: unknown) =>
-      (exportName === 'jsx' || exportName === 'jsxs') && typeof moduleExport === 'function',
-  ) as JsxRuntime | undefined;
-  if (!found || typeof found.jsx !== 'function' || typeof found.jsxs !== 'function') return undefined;
-  cachedJsxRuntime = found;
+  return (cachedJsxRuntime ??= retryLater('react/jsx-runtime', () => {
+    const found = findModuleByExport(
+      (moduleExport: unknown, exportName?: unknown) =>
+        (exportName === 'jsx' || exportName === 'jsxs') && typeof moduleExport === 'function',
+    ) as JsxRuntime | undefined;
+    return found && typeof found.jsx === 'function' && typeof found.jsxs === 'function' ? found : undefined;
+  }));
+}
+
+const missBackoff = new Map<string, MissRecord>();
+
+/** Run a lookup unless it missed a moment ago (ADR-0124): a part a Steam build dropped must not cost a scan on every ask. A throw is a miss. */
+export function retryLater<T>(label: string, find: () => T | undefined): T | undefined {
+  const now = Date.now();
+  const prev = missBackoff.get(label);
+  if (!shouldRetryMiss(prev, now)) return undefined;
+  let found: T | undefined;
+  try {
+    found = find();
+  } catch (err) {
+    thrown.set(label, `the lookup threw ${String((err as Error)?.message ?? err).slice(0, 80)}`);
+  }
+  if (found === undefined) missBackoff.set(label, nextMissRecord(prev, now));
+  else missBackoff.delete(label);
   return found;
 }
 
-/**
- * Access to Steam's own webpack module cache.
- *
- * `@steambrew/client` exposes `findModuleExport`, but it only searches modules
- * that have already been *evaluated*. Several things we need - the app-details
- * section registry in particular - may not have been touched yet when the
- * plugin loads. So we take the require function directly and can force-evaluate
- * any factory by id.
- *
- * Steam hands out its require to any chunk that asks: push a chunk whose
- * factory captures the third argument. This is the documented webpack runtime
- * contract, not a private hook, and it is how the research in
- * docs/steam-components.md was done.
- *
- * NOTHING here may resolve by numeric module id. Ids reshuffle between Steam
- * builds (ADR-0005 and the AGENTS.md reuse rule). Every lookup is by signature:
- * real `prototype` method names, which survive minification because they are
- * property names rather than bindings.
- */
+const thrown = new Map<string, string>();
+const signatures = new Map<string, { methods: string[]; shape: 'class' | 'instance' | 'object' }>();
 
-interface WebpackRequire {
-  (id: string): unknown;
-  m: Record<string, unknown>;
-  c?: Record<string, unknown>;
+/** For a declared part: `true` when found, else why this build has no match (`label` as given to the resolve call). */
+export function foundOr(value: unknown, label: string): true | string {
+  if (value !== undefined && value !== null) return true;
+  const threw = thrown.get(label);
+  if (threw) return `${label}: ${threw}`;
+  const sig = signatures.get(label);
+  const list = steamExports();
+  if (!sig || list.length === 0) return `${label}: no match among ${moduleCount()} modules`;
+  return `${label}: ${nearestByMethods(list, sig.methods, sig.shape)}`;
 }
 
-type ChunkGlobal = Array<[string[], Record<string, unknown>, ((r: WebpackRequire) => void)?]>;
+// Steam's module table itself (webpack or Vite) is read by steam/module-table.ts; here are the lookups by signature that go through
+// `@steambrew/client`'s module map, remembered once found. NOTHING resolves by module id: ids reshuffle between builds (ADR-0005).
 
-let cachedRequire: WebpackRequire | undefined;
-let requireResolved = false;
-
-/** Capture Steam's webpack require. Cached; safe to call repeatedly. */
-export function steamRequire(): WebpackRequire | undefined {
-  if (requireResolved) return cachedRequire;
-  requireResolved = true;
-
-  try {
-    const chunks = Reflect.get(globalThis, 'webpackChunksteamui') as ChunkGlobal | undefined;
-    if (!Array.isArray(chunks)) {
-      logger.warn('webpackChunksteamui is unavailable; native components disabled.');
-      return undefined;
-    }
-
-    const key = `__nsga_probe_${Date.now()}`;
-    let captured: WebpackRequire | undefined;
-
-    chunks.push([
-      [key],
-      { [key]: (_m: unknown, _e: unknown, r: WebpackRequire) => (captured = r) },
-      (r) => {
-        r((r as unknown as { s: string }).s = key);
-      },
-    ]);
-
-    cachedRequire = captured;
-    if (!captured) logger.warn('Could not capture Steam\'s module require.');
-  } catch (error) {
-    logger.warn('Could not capture Steam\'s module require:', error);
-  }
-
-  return cachedRequire;
-}
+declarePart('jsx-runtime', 'Everything the plugin adds to a page, and Properties > Cartridge', () => foundOr(jsxRuntime(), 'react/jsx-runtime'));
 
 let scanEvaluatedCount = 0;
 const lookupTimings: string[] = [];
@@ -128,49 +104,38 @@ function isSingletonWith(value: unknown, methods: string[]): boolean {
 }
 
 const resolveCache = new Map<string, unknown>();
-const missBackoff = new Map<string, MissRecord>();
 const warnedMiss = new Set<string>();
 
 /**
- * Find a Steam export by signature, once, and remember the answer.
+ * Find a Steam export by signature via `@steambrew/client`'s module map, without scanning `req.m`, once, and remember the answer.
  * Failed lookups are retried with exponential backoff rather than cached forever (ADR-0124).
  *
  * `label` is both the cache key and what gets logged when resolution fails, so
  * make it descriptive.
  */
-/**
- * Find a Steam export by signature via `@steambrew/client`'s module map, without scanning `req.m`.
- * Failed lookups are retried with exponential backoff rather than cached forever (ADR-0124).
- */
 export function resolveOnce<T>(label: string, predicate: (value: unknown) => boolean): T | undefined {
   if (resolveCache.has(label)) return resolveCache.get(label) as T | undefined;
-  const now = Date.now();
-  const prevMiss = missBackoff.get(label);
-  if (!shouldRetryMiss(prevMiss, now)) return undefined;
-
-  const started = performance.now();
-  let found: unknown;
-  try {
-    found = findModuleExport((value: unknown) => {
-      try {
-        return predicate(value);
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    found = undefined;
-  }
-  lookupTimings.push(`${label}=${Math.round(performance.now() - started)}`);
-
+  let asked = false;
+  const found = retryLater<unknown>(label, () => {
+    asked = true;
+    const started = performance.now();
+    try {
+      return findModuleExport((value: unknown) => {
+        try {
+          return predicate(value);
+        } catch {
+          return false;
+        }
+      });
+    } finally {
+      if (lookupTimings.length < 40) lookupTimings.push(`${label}=${Math.round(performance.now() - started)}`);
+    }
+  });
   if (found !== undefined) {
-    missBackoff.delete(label);
     resolveCache.set(label, found);
     return found as T;
   }
-
-  missBackoff.set(label, nextMissRecord(prevMiss, now));
-  if (!warnedMiss.has(label)) {
+  if (asked && !warnedMiss.has(label)) {
     warnedMiss.add(label);
     logger.warn(`Could not resolve ${label}; will retry with backoff.`);
   }
@@ -179,16 +144,42 @@ export function resolveOnce<T>(label: string, predicate: (value: unknown) => boo
 
 /** Resolve a class by the methods on its prototype. */
 export function resolveClass<T>(label: string, methods: string[]): T | undefined {
+  signatures.set(label, { methods, shape: 'class' });
   return resolveOnce<T>(label, (v) => hasPrototypeMethods(v, methods));
 }
 
-/** Resolve a live singleton (a store) by the methods on its prototype. */
+/** A store Steam puts on `window` (appSpotlightStore, workshopStore, ...): found by its methods, whatever its name. */
+function globalWith(methods: string[]): unknown {
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    if (!/(store|cache)$/i.test(name)) continue;
+    try {
+      const value = Reflect.get(globalThis, name);
+      if (isSingletonWith(value, methods)) return value;
+    } catch {
+      /* a global that cannot be read is not ours */
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolve a live singleton (a store) by the methods on its prototype. Steam's globals first: a Vite build (1797451042) exports a
+ * store's class but not the store, so the module map alone misses it.
+ */
 export function resolveSingleton<T>(label: string, methods: string[]): T | undefined {
+  if (resolveCache.has(label)) return resolveCache.get(label) as T | undefined;
+  signatures.set(label, { methods, shape: 'instance' });
+  const onWindow = globalWith(methods);
+  if (onWindow !== undefined) {
+    resolveCache.set(label, onWindow);
+    return onWindow as T;
+  }
   return resolveOnce<T>(label, (v) => isSingletonWith(v, methods));
 }
 
 /** Resolve a plain object export by the own-property function names it carries. */
 export function resolveService<T>(label: string, methods: string[]): T | undefined {
+  signatures.set(label, { methods, shape: 'object' });
   return resolveOnce<T>(label, (v) => {
     if (!v || typeof v !== 'object') return false;
     return methods.every((m) => typeof (v as Record<string, unknown>)[m] === 'function');

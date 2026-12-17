@@ -37,7 +37,7 @@ export const SAFE_MODE_FEATURES: ReadonlySet<FeatureId> = new Set<FeatureId>(["s
 
 export interface FeatureSwitches {
     isEnabled(id: FeatureId): boolean;
-    /** Run a feature's start-up code if it is enabled. Never throws; returns undefined when skipped or failed. */
+    /** Run a feature's start-up code if it is enabled. Never throws; returns undefined when skipped or failed. A rejected promise is counted too. */
     run<T>(id: FeatureId, fn: () => T): T | undefined;
     /** Count an error against a feature (for fail-open catch blocks). */
     reportError(id: FeatureId, err: unknown): void;
@@ -83,7 +83,7 @@ export function createFeatureSwitches(opts: FeatureSwitchOptions): FeatureSwitch
     const reportError = (id: FeatureId, err: unknown) => {
         const n = (errors.get(id) ?? 0) + 1;
         errors.set(id, n);
-        log("warn", `Feature "${id}" error ${n}/${budget}`, err);
+        log("warn", `Feature "${id}" failed`, err);
         if (n >= budget && !tripped.has(id)) {
             tripped.add(id);
             log("error", `Feature "${id}" exceeded its error budget; off until Steam restarts.`);
@@ -98,7 +98,10 @@ export function createFeatureSwitches(opts: FeatureSwitchOptions): FeatureSwitch
                 return undefined;
             }
             try {
-                return fn();
+                const result = fn();
+                // An async feature fails later, past this try: it is counted just the same, and the caller's promise stays as it is.
+                if (result instanceof Promise) void result.catch((err: unknown) => reportError(id, err));
+                return result;
             } catch (err) {
                 reportError(id, err);
                 return undefined;

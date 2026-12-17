@@ -31,3 +31,5 @@ function storeBadge(label: string, color: string): string {
 export const EPIC_ICON = storeBadge("EPIC", "#2a2a2a");
 /** Xbox cards (ADR-0056). */
 export const XBOX_ICON = storeBadge("XBOX", "#107c10");
+/** VNDB cards. */
+export const VNDB_ICON = storeBadge("VNDB", "#2c5d8a");

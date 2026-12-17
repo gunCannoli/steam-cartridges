@@ -3,111 +3,111 @@
 // surfaces/captures/activity-cards.ts; the components are found by signature once (guardrail 3).
 import React from 'react';
 import { keepJsxPatched, type JsxHookDiagnostics } from "../../steam/jsx-hook";
-import { jsxRuntime, steamRequire } from "../../steam/modules";
+import { SteamPartBoundary } from "../../steam/fallback";
+import { steamClassMaps } from "../../steam/class-names";
+import { findExports, sourceOf, takesProps, webpackModules } from "../../steam/module-table";
+import { jsxRuntime } from "../../steam/modules";
+import { declarePart } from "../../steam/parts";
 import { logger } from "../../logger";
 import type { MediaItem } from "../../kernel/captures";
 import { safety } from "./context";
 
-let hasScanned = false;
-let cachedClipComponent: any = undefined;
-let cachedScreenshotComponent: any = undefined;
-let cachedScreenshotAdapter: any = undefined;
-let cachedSummaryClasses: Record<string, string> = {};
-
-function initCardComponents(): void {
-  if (hasScanned) return;
-  hasScanned = true;
-
-  const steamReq = steamRequire();
-  if (!steamReq?.m) return;
-  const req = steamReq as unknown as ((id: string) => any) & { m: Record<string, any> };
-
-  for (const id of Object.keys(req.m)) {
-    try {
-      const factory = req.m[id];
-      if (!factory) continue;
-      const src = typeof factory === 'function' ? factory.toString() : '';
-      if (!src) continue;
-
-      if (!cachedClipComponent && src.includes('Media.Clip') && src.includes('thumbnail_width')) {
-        const exp = req(id);
-        for (const k of Object.keys(exp || {})) {
-          if (typeof exp[k] === 'function' && exp[k].toString().includes('Media.Clip')) {
-            cachedClipComponent = exp[k];
-            break;
-          }
-        }
-      }
-
-      if (!cachedScreenshotComponent && src.includes('ClickableScreenshot') && src.includes('sizeAxis')) {
-        const exp = req(id);
-        for (const k of Object.keys(exp || {})) {
-          if (typeof exp[k] === 'function' && exp[k].toString().includes('sizeAxis')) {
-            cachedScreenshotComponent = exp[k];
-            break;
-          }
-        }
-      }
-
-      if (!cachedScreenshotAdapter && src.includes('strShortcutName') && src.includes('rtCreated') && src.includes('bUploaded')) {
-        const exp = req(id);
-        for (const k of Object.keys(exp || {})) {
-          if (typeof exp[k] === 'function' && exp[k].toString().includes('strShortcutName')) {
-            cachedScreenshotAdapter = exp[k];
-            break;
-          }
-        }
-      }
-
-      if (!cachedSummaryClasses.SummaryContainer && src.includes('SummaryContainerChildren') && src.includes('SummaryScreenshot')) {
-        const exp = req(id);
-        if (exp?.SummaryContainer && exp?.SummaryContainerChildren) {
-          cachedSummaryClasses = exp;
-        }
-      }
-
-      if (
-        cachedClipComponent &&
-        cachedScreenshotComponent &&
-        cachedScreenshotAdapter &&
-        cachedSummaryClasses.SummaryContainer
-      ) {
-        break;
-      }
-    } catch {}
-  }
+interface CardParts {
+  Clip?: any;
+  Screenshot?: any;
+  /** Steam's local screenshot -> the shape its screenshot components take. */
+  adapter?: (shot: unknown) => unknown;
+  classes: Record<string, string>;
 }
+
+let parts: CardParts | undefined;
+
+/** Steam's Post-Game Summary components, found once. A card whose part is missing shows its plain image. */
+function cardParts(): CardParts {
+  if (parts) return parts;
+  const has = (...needles: string[]) => (v: unknown) => needles.every((n) => sourceOf(v).includes(n));
+  const first = (found: unknown[]) => found.find((v) => typeof v === 'function') as any;
+  parts = {
+    Clip: first(findExports(
+      (src) => src.includes('Media.Clip') && src.includes('thumbnail_width'),
+      has('Media.Clip'),
+      (v) => has('Media.Clip', 'thumbnail_width')(v) && takesProps(v, 'clip'),
+    )),
+    Screenshot: first(findExports(
+      (src) => src.includes('ClickableScreenshot') && src.includes('sizeAxis'),
+      has('sizeAxis'),
+      (v) => takesProps(v, 'screenshot', 'sizeAxis'),
+    )),
+    adapter: first(findExports(
+      (src) => src.includes('strShortcutName') && src.includes('rtCreated') && src.includes('bUploaded'),
+      has('strShortcutName'),
+      // Only the converter returns such an object straight away; the queries that use it are async or much longer.
+      (v) => has('strShortcutName:', 'bUploaded:')(v) && /^function\s*[\w$]*\((\w+)\)\{return\{[^{}]*rtCreated:\1\.nCreated/.test(sourceOf(v)),
+    )),
+    classes: (webpackModules((src) => src.includes('SummaryContainerChildren') && src.includes('SummaryScreenshot')) as Record<string, string>[])
+      .concat(steamClassMaps())
+      .find((m) => m.SummaryContainer && m.SummaryContainerChildren) ?? {},
+  };
+  return parts;
+}
+
+declarePart('capture-cards', 'Screenshots and clips as Steam cards in the Activity feed', () => {
+  const p = cardParts();
+  const gone = [!p.Clip && 'clip card', !p.Screenshot && 'screenshot card', !p.adapter && 'screenshot converter', !p.classes.SummaryContainer && 'card classes'].filter(Boolean);
+  return gone.length === 0 || `no match for: ${gone.join(', ')}`;
+});
 
 /**
  * Native-style Post-Game Summary cards container rendered inside each Activity Feed day.
  */
 function CaptureCards(props: { event: any }): React.ReactElement | null {
+  return React.createElement(SteamPartBoundary, { fallback: null, onError: rowFailed }, React.createElement(CardsRow, props));
+}
+
+const rowFailed = (err: unknown): void => safety.reportError('cards', err);
+
+/** Steam's cards that failed to draw in this build: the plain image is used from then on, and the feature stays on. */
+const unusable = new Set<'clip' | 'screenshot'>();
+function cardFailed(kind: 'clip' | 'screenshot', err: unknown): void {
+  if (unusable.has(kind)) return;
+  unusable.add(kind);
+  logger.warn(`Steam's ${kind} card cannot draw our captures in this build; plain images are shown instead.`, err);
+}
+
+/** Steam's shape for a local screenshot; undefined (a plain image then) when its converter no longer takes ours. */
+function adapted(adapter: (shot: unknown) => unknown, shot: unknown): unknown {
+  try {
+    return adapter(shot);
+  } catch (err) {
+    cardFailed('screenshot', err);
+    return undefined;
+  }
+}
+
+function CardsRow(props: { event: any }): React.ReactElement | null {
   const items = props.event?.m_mediaItems as MediaItem[] | undefined;
   if (!items || items.length === 0) return null;
 
-  initCardComponents();
-
-  const PostGameSummaryClip = cachedClipComponent;
-  const SummaryScreenshot = cachedScreenshotComponent;
-  const adapterBo = cachedScreenshotAdapter;
-  const s = cachedSummaryClasses;
+  const { Clip: PostGameSummaryClip, Screenshot: SummaryScreenshot, adapter: adapterBo, classes: s } = cardParts();
 
   const renderedCards = items.map((item) => {
-    let content: React.ReactNode = null;
-    if (item.isClip && item.rawClip && PostGameSummaryClip) {
-      content = React.createElement(PostGameSummaryClip, { clip: item.rawClip });
-    } else if (!item.isClip && item.rawScreenshot && SummaryScreenshot && adapterBo) {
-      content = React.createElement(SummaryScreenshot, {
-        screenshot: adapterBo(item.rawScreenshot),
+    const image = React.createElement('img', {
+      src: item.url,
+      alt: item.caption,
+      style: { width: '100%', height: '100%', objectFit: 'cover' },
+    });
+    const steams = (card: React.ReactNode) =>
+      React.createElement(SteamPartBoundary, { fallback: image, onError: (err: unknown) => cardFailed(item.isClip ? 'clip' : 'screenshot', err) }, card);
+    const shot = !item.isClip && !unusable.has('screenshot') && item.rawScreenshot && SummaryScreenshot && adapterBo ? adapted(adapterBo, item.rawScreenshot) : undefined;
+    let content: React.ReactNode = image;
+    if (item.isClip && item.rawClip && PostGameSummaryClip && !unusable.has('clip')) {
+      content = steams(React.createElement(PostGameSummaryClip, { clip: item.rawClip }));
+    } else if (shot) {
+      content = steams(React.createElement(SummaryScreenshot, {
+        screenshot: shot,
         sizeAxis: 'height',
         className: s.SummaryScreenshot || '',
-      });
-    } else {
-      content = React.createElement('img', {
-        src: item.url,
-        alt: item.caption,
-        style: { width: '100%', height: '100%', objectFit: 'cover' },
-      });
+      }));
     }
 
     return React.createElement(
@@ -189,7 +189,7 @@ export function installActivityCardsPatch(): void {
     return;
   }
 
-  initCardComponents();
+  cardParts();
 
   hook = keepJsxPatched(runtime as unknown as Record<'jsx' | 'jsxs', (type: unknown, props: unknown, key?: unknown) => unknown>, {
     label: 'steam-captured-activity.cards',

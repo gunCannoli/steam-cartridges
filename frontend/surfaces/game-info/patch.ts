@@ -2,7 +2,9 @@
 // AppOverview hooks that let a shortcut show them. Moved from features/game-info/game-info-patch.ts.
 import { afterPatch } from "@steambrew/client";
 import { logger } from "../../logger";
-import { resolveClass } from "../../steam/modules";
+import { classPartSelector } from "../../steam/class-names";
+import { foundOr, resolveClass } from "../../steam/modules";
+import { declarePart } from "../../steam/parts";
 import { createPatchedOverview } from "../../steam/overview-proxy";
 import { isShortcutAppId, toUnsigned } from "../../kernel/appid";
 import { deps } from "./deps";
@@ -120,7 +122,7 @@ export function refreshGameInfoInstances(): void {
     for (const doc of docs) {
         try {
             const el = doc.querySelector(
-                '[class*="Shortcut"], [class*="GameInfoContainer"], [class*="InnerContainer"], [class*="FeaturesList"], [class*="PlayBar"], [class*="AppButtonsContainer"], [class*="AppGameInfoContainer"]',
+                ["Shortcut", "GameInfoContainer", "InnerContainer", "FeaturesList", "PlayBar", "AppButtonsContainer"].map(classPartSelector).join(", "),
             );
             if (!el) continue;
             const key = Object.keys(el).find(
@@ -527,6 +529,9 @@ function patchKComponent(k: any): boolean {
     return true;
 }
 
+const gameInfoContainer = (): unknown => resolveClass("Game Info container", ["onCollapseStarted", "onCollapseComplete", "setBoxHeight"]);
+declarePart("game-info", "Game Info", () => foundOr(gameInfoContainer(), "Game Info container"));
+
 let hasPatchedGameInfo = false;
 
 /**
@@ -537,11 +542,7 @@ export function patchGameInfoComponent(): boolean {
     if (hasPatchedGameInfo) return true;
 
     try {
-        const targetG: any = resolveClass("Game Info container", [
-            "onCollapseStarted",
-            "onCollapseComplete",
-            "setBoxHeight",
-        ]);
+        const targetG: any = gameInfoContainer();
 
         if (!targetG) {
             logger.warn(

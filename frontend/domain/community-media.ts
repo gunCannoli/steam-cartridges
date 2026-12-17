@@ -35,7 +35,7 @@ export function visibleMedia(media: CommunityMedia | undefined, toggles: MediaTo
     const rank = (item: MediaItem) =>
         item.kind === "manual" ? -1
         : item.kind === "video" ? 0
-        : item.source !== "igdb" && item.source !== "screenscraper" ? 1 // an extension's pushed media (ADR-0067)
+        : item.source !== "igdb" && item.source !== "screenscraper" && item.source !== "vndb" ? 1 // an extension's pushed media (ADR-0067)
         : item.source === "screenscraper" ? 2
         : 3;
     const wanted = asList<MediaItem>(media?.items)

@@ -12,7 +12,7 @@ own components, on the desktop **and** in Big Picture.
 - **Steam's own app page for any non-Steam game:** hero and capsule art, the Play bar with last played and play time,
   the Game Info tab (description, developer, publisher, franchise, release date, category badges), and the
   Post-Game Summary and Recordings and Screenshots built from the captures Steam already took.
-- **Game Info from the best source available:** a Steam Store match first, then IGDB or ScreenScraper, and your own
+- **Game Info from the best source available:** a Steam Store match first, then IGDB, ScreenScraper, or VNDB (for visual novels), and your own
   edits always win. Edit any game by hand with Manual Edit.
 - **Artwork:** a Steam match brings the native portrait, hero, logo and wide art; games without one get artwork and a
   proper library icon from SteamGridDB.
@@ -45,6 +45,7 @@ Add the ones you want in Settings › Steam Cartridges › **Add source**.
 | Steam Store Mirror | For a PC game that is also on Steam: Steam's own Game Info and artwork | Nothing |
 | IGDB | Game Info, trailers, artwork | A free Twitch developer app (Client ID and Secret) |
 | ScreenScraper | Game Info, screenshots, artwork and manuals for console and retro games | A screenscraper.fr account |
+| VNDB | Game Info, covers, screenshots and tags for visual novels (auto-detects VN engines; manual link in Properties › Cartridge) | Nothing (no API key needed) |
 | SteamGridDB | Artwork and an icon for games with no Steam match (empty slots only) | A free API key |
 
 **Store game sources: your installed games, added to Steam**

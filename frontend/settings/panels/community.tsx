@@ -22,14 +22,14 @@ export function CommunitySection() {
                     <ItemRow>
                         <Field
                             label="For games with no Steam match"
-                            description="Fills Steam's Community section from IGDB and ScreenScraper"
+                            description="Fills Steam's Community section from IGDB, ScreenScraper and VNDB"
                             bottomSeparator="none"
                         />
                     </ItemRow>
                     <ToggleRow label="Gameplay Trailers" description="IGDB video trailers" value={showTrailers} onChange={setShowTrailers} />
                     <ToggleRow
                         label="Screenshots & Artwork"
-                        description="IGDB and ScreenScraper images"
+                        description="IGDB, ScreenScraper and VNDB images"
                         value={showArtworks}
                         onChange={setShowArtworks}
                     />
