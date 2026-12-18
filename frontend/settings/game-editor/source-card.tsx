@@ -8,7 +8,7 @@ import { DialogButton, Dropdown, Field } from "@steambrew/client";
 import { ActionRow, ButtonRow, Card, ItemRow } from "../components";
 import { usePanelContext, type EditorSnapshot } from "../context";
 import { gameDataSources } from "./link-sources";
-import { LINKABLE_STORES, dropdownStores } from "./store-link";
+import { LINKABLE_STORES, dropdownStores, storeHasMetadata } from "./store-link";
 import { useSetting } from "../settings";
 import { tint } from "./styles";
 import { backend as storeBackend } from "../../third-party/backend";
@@ -106,7 +106,7 @@ export function SourceCard({
                     description={
                         sourceStatusLine(snapshot) +
                         (storeLink
-                            ? ` ${LINKABLE_STORES[storeLink.kind] ?? storeLink.kind} game linked${storeLink.by === "user" ? " by you" : " (it starts the same game)"}: its Game Info, art and achievements are used.`
+                            ? ` ${LINKABLE_STORES[storeLink.kind] ?? storeLink.kind} game linked${storeLink.by === "user" ? " by you" : " (it starts the same game)"}: ${storeHasMetadata(storeLink.kind) ? "its Game Info, art and achievements are used." : "store link saved (for Game Info and artwork, link Steam, IGDB or ScreenScraper)."}`
                             : "")
                     }
                     bottomSeparator="none"

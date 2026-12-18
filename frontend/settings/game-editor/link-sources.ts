@@ -11,7 +11,7 @@ import { backend as storeBackend } from "../../third-party/backend";
 import { pushGame } from "../../third-party/push";
 import { pushLinked } from "../../third-party/live-unlocks";
 import { EXOPHASE_ENABLED } from "../../third-party/exophase-switch";
-import { LINKABLE_MORE, LINKABLE_STORES, achievementAdvice, memoAge, ownedXboxChoices, parseStoreKey, settleWithin, storeChoices } from "./store-link";
+import { LINKABLE_MORE, LINKABLE_STORES, achievementAdvice, memoAge, ownedXboxChoices, parseStoreKey, settleWithin, storeChoices, storeEmptyMessage, storeHasMetadata } from "./store-link";
 
 /**
  * How long the store search waits for a fresh installed-games list: with a list remembered from an earlier read, a short wait
@@ -166,6 +166,7 @@ export function storeGameSource(appid: number, kind: string): LinkSource {
                 void storeBackend.storeLogLine("warn", `[link] ${kind} search: installed-games read slow or failed; nothing remembered`).catch(() => undefined);
                 return { choices: [], error: `${name}'s installed games are read from this PC, not from ${name}'s servers, and Steam Cartridges is busy right now. Press Retry in a moment.` };
             }
+            const totalInstalled = storeChoices(res, "", appid, 999, kind).length;
             const choices = storeChoices(res, q, appid, 30, kind);
             const accounts = await settleWithin(storeBackend.storeAccounts(), SIDE_CALL_MS);
             let note = [staleNote, achievementAdvice(kind, accounts)].filter(Boolean).join("\n") || undefined;
@@ -180,7 +181,8 @@ export function storeGameSource(appid: number, kind: string): LinkSource {
                 }
             }
             if (choices.length === 0) {
-                const none = q ? `No ${name} game has this title.` : `No ${name} game was found on this PC.`;
+                void storeBackend.storeLogLine("info", `[link] ${kind} search: 0 matches (installed=${totalInstalled}, query-empty=${q === ""})`).catch(() => undefined);
+                const none = storeEmptyMessage(kind, q, totalInstalled);
                 return { choices: [], error: [none, note].filter(Boolean).join("\n") };
             }
             return { choices, note };
@@ -195,7 +197,13 @@ export function storeGameSource(appid: number, kind: string): LinkSource {
             if (k.kind === "xbox") await pushGame(appid);
             else pushLinked(k.kind, appid);
             const advice = achievementAdvice(k.kind, await storeBackend.storeAccounts().catch(() => undefined));
-            return { message: [`Linked to ${choice.label} (${LINKABLE_STORES[k.kind]}). Its Game Info and achievements arrive in a moment.`, advice].filter(Boolean).join(" ") };
+            if (storeHasMetadata(k.kind)) {
+                return { message: [`Linked to ${choice.label} (${LINKABLE_STORES[k.kind]}). Its Game Info and achievements arrive in a moment.`, advice].filter(Boolean).join(" ") };
+            }
+            const extra = advice
+                ? `${advice} For Game Info and artwork, link Steam, IGDB or ScreenScraper.`
+                : "Its achievements arrive in a moment. For Game Info and artwork, link Steam, IGDB or ScreenScraper.";
+            return { message: `Linked to ${choice.label} (${LINKABLE_STORES[k.kind]}). ${extra}` };
         },
     };
 }

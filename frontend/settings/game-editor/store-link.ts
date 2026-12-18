@@ -60,6 +60,23 @@ export function achievementAdvice(kind: string, a: AccountState | undefined, exo
     return exophase ? undefined : `${LINKABLE_STORES[kind] ?? kind} achievements come through Exophase: add it under Settings › Achievements › Add source.`;
 }
 
+/** Whether linking a shortcut to this store supplies Game Info / artwork (Xbox, Epic) or only a store link / achievements. */
+export function storeHasMetadata(kind: string): boolean {
+    return kind === "xbox" || kind === "epic";
+}
+
+/**
+ * Clear message when a local store search returns 0 matches (pure): tells the user how many games of that store were
+ * found on this PC and reminds them they can leave the box empty to list them all.
+ */
+export function storeEmptyMessage(kind: string, query: string, totalInstalled: number): string {
+    const name = LINKABLE_STORES[kind] ?? kind;
+    if (query && totalInstalled > 0) {
+        return `No ${name} game matches "${query}" (${totalInstalled} installed on this PC — leave the box empty and press Search to list them all).`;
+    }
+    return `No ${name} game was found on this PC.`;
+}
+
 /** The more-stores ids the installed-games read is asked for (the rest are read through allowXbox / allowEpic). */
 export const LINKABLE_MORE = ["gog", "ubisoft", "ea", "battlenet"];
 

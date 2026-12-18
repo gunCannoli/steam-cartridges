@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.9-beta] - 2026-12-18
+
+### Fixed
+
+- **More installed EA app games are found and launchable.** Detection now checks 64-bit EA/PopCap registry keys, EA's
+  `__Installer\Cleanup.exe` uninstall entries (even when `InstallLocation` is blank or the publisher is PopCap/EA Sports),
+  and existing shortcuts whose folder contains `__Installer\installerdata.xml`. Launcher paths that reference a missing
+  registry key now fall back across 32/64-bit views and to the game's install folder instead of being skipped as `no-launcher`.
+- **Clearer Link EA App / local-store search feedback.** Searching a local store with no title match now tells you how many
+  installed games were found on your PC (and that leaving the box empty lists them all), and linking a store without its own
+  Game Info catalog (EA app, Battle.net, GOG, Ubisoft Connect) no longer promises Game Info from that store.
+- **Richer privacy-safe EA diagnostic logging.** `[store:ea]` now logs per-source discovery counts (`uninstall`, `reg32`,
+  `reg64`, `shortcut`), launcher resolution method (`reg`, `reg-alt-view`, `root-fallback`, `shortcut-exe`), and
+  `%ProgramData%\EA Desktop\InstallData` file counts/extensions (no paths or names).
+
 ## [0.8.8-beta] - 2026-12-18
 
 ### Removed

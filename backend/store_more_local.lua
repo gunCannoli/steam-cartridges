@@ -278,12 +278,22 @@ end
 
 -- ---------------------------------------------------------------- EA app (and Origin leftovers)
 -- EXPERIMENTAL and the least certain adapter: no reference documents where the EA app keeps its installed games, so this reads
--- every trace the placeholder (store_ea_local.probe) looks for and keeps the strongest: an Uninstall entry published by
--- Electronic Arts (or uninstalled by EA's app) with an InstallLocation, or a game key under EA Games / Electronic Arts with an
--- Install Dir. The game is launched through its own exe, named by the game folder's __Installer\installerdata.xml (Origin-era
--- layout) when that file exists; a game with no resolvable exe is listed but cannot be auto-added (`launch=none` in the log).
-local KEY_EA_GAMES = [[HKLM\SOFTWARE\WOW6432Node\EA Games]] -- os-ok
-local KEY_EA_ELECTRONIC = [[HKLM\SOFTWARE\WOW6432Node\Electronic Arts]] -- os-ok
+-- every trace the probe (store_ea_local.probe) looks for and keeps the strongest: an Uninstall entry matching EA/Origin/PopCap
+-- (using InstallLocation or deriving the root from UninstallString's __Installer\Cleanup.exe), 32-bit and 64-bit game keys
+-- under EA Games / Electronic Arts / PopCap with an Install Dir, and (when Steam shortcuts are passed) any shortcut whose folder
+-- contains __Installer\installerdata.xml. The game is launched through its own exe, named by __Installer\installerdata.xml
+-- (resolving [HKEY_...] across 64/32-bit views and falling back to root + rest); a game with no resolvable exe is listed with
+-- launch=none and cannot be auto-added.
+local EA_REG_32 = {
+  [[HKLM\SOFTWARE\WOW6432Node\EA Games]], -- os-ok
+  [[HKLM\SOFTWARE\WOW6432Node\Electronic Arts]], -- os-ok
+  [[HKLM\SOFTWARE\WOW6432Node\PopCap]], -- os-ok
+}
+local EA_REG_64 = {
+  [[HKLM\SOFTWARE\EA Games]], -- os-ok
+  [[HKLM\SOFTWARE\Electronic Arts]], -- os-ok
+  [[HKLM\SOFTWARE\PopCap]], -- os-ok
+}
 A.ea = {}
 function A.ea.available()
   if not windows() then return off_windows() end
@@ -309,53 +319,113 @@ function A.ea.not_a_game(title)
   end
   return t == ""
 end
---- "[HKEY_LOCAL_MACHINE\SOFTWARE\...\Key\Value]rest.exe" | a plain path -> a Windows path, or nil (the registry value is missing).
+--- Alternate 32/64-bit HKLM\SOFTWARE view of a registry key, or nil (pure).
+local function alt_reg_view(k)
+  local stripped, n = k:gsub("^(HKLM\\SOFTWARE\\)WOW6432Node\\", "%1", 1) -- os-ok
+  if n > 0 then return stripped end
+  local added, n2 = k:gsub("^(HKLM\\SOFTWARE\\)", "%1WOW6432Node\\", 1) -- os-ok
+  if n2 > 0 then return added end
+  return nil
+end
+--- "[HKEY_LOCAL_MACHINE\SOFTWARE\...\Key\Value]rest.exe" | a plain path -> path, how ("reg"|"reg-alt-view"|"root-fallback"|"abs"|"rel"|nil).
 function A.ea.resolve_path(raw, root)
   raw = tostring(raw or "")
   local key, rest = raw:match("^%[(.-)%](.*)$")
   if key then
     local k, name = key:match("^(.*)\\([^\\]+)$") -- os-ok
-    if not k then return nil end
-    k = k:gsub("^HKEY_LOCAL_MACHINE", "HKLM"):gsub("^HKEY_CURRENT_USER", "HKCU")
-    local dir = (reg().query(k)[""] or {})[name]
-    if not dir or dir == "" then return nil end
-    return join(dir, rest)
+    if k then
+      k = k:gsub("^HKEY_LOCAL_MACHINE", "HKLM"):gsub("^HKEY_CURRENT_USER", "HKCU")
+      local dir = (reg().query(k)[""] or {})[name]
+      if dir and dir ~= "" then return join(dir, rest), "reg" end
+      local alt = alt_reg_view(k)
+      if alt then
+        local dir2 = (reg().query(alt)[""] or {})[name]
+        if dir2 and dir2 ~= "" then return join(dir2, rest), "reg-alt-view" end
+      end
+    end
+    local clean_rest = tostring(rest or ""):gsub("^[\\/]+", "")
+    if root and root ~= "" and clean_rest ~= "" then
+      return join(root, clean_rest), "root-fallback"
+    end
+    return nil, nil
   end
-  if raw:match("^%a:") or raw:sub(1, 2) == "\\\\" then return raw end -- os-ok
-  return join(root, raw)
+  if raw:match("^%a:") or raw:sub(1, 2) == "\\\\" then return raw, "abs" end -- os-ok
+  if raw == "" then return nil, nil end
+  return join(root, raw), "rel"
 end
-function A.ea.installed()
+local function parent_dir(p)
+  local s = tostring(p or ""):gsub('"', ""):gsub("[\\/]+$", "")
+  return s:match("^(.*)[\\/][^\\/]+$")
+end
+function A.ea.installed(opts)
   local ea = require("store_ea_local")
-  local out, skipped, seen = {}, { ["folder-missing"] = 0, ["not-a-game"] = 0, ["no-launcher"] = 0 }, {}
-  local function add(key, title, root)
-    if not root or root == "" then return end
+  local out = {}
+  local skipped = { ["no-root"] = 0, ["folder-missing"] = 0, ["not-a-game"] = 0, ["dup-folder"] = 0, ["no-launcher"] = 0 }
+  local sources = { uninstall = 0, reg32 = 0, reg64 = 0, shortcut = 0 }
+  local seen = {}
+  local function add(key, title, root, via, fallback_exe)
+    if not root or root == "" then skipped["no-root"] = skipped["no-root"] + 1 return end
     if not exists(root) then skipped["folder-missing"] = skipped["folder-missing"] + 1 return end
     local nroot = norm(root)
-    if seen[nroot] then return end
+    if seen[nroot] then skipped["dup-folder"] = skipped["dup-folder"] + 1 return end
     seen[nroot] = true
     local xml = read(join(root, "__Installer", "installerdata.xml"))
     local info = xml and ea.parse_launchers(xml) or nil
     local name = (title and title ~= "" and title) or (info and info.title) or (win(root):match("([^\\]+)$")) or key -- os-ok
     if A.ea.not_a_game(name) then skipped["not-a-game"] = skipped["not-a-game"] + 1 return end
-    local launch
+    local launch, resolve_how
     for _, l in ipairs(info and info.launchers or {}) do
-      local exe = A.ea.resolve_path(l.path, root)
-      if exe and exists(exe) then launch = exe_spec(exe, l.args, root) break end
+      local exe, how = A.ea.resolve_path(l.path, root)
+      if exe and exists(exe) then launch, resolve_how = exe_spec(exe, l.args, root), how break end
+    end
+    if not launch and fallback_exe and fallback_exe ~= "" and exists(fallback_exe) then
+      launch, resolve_how = exe_spec(fallback_exe, "", root), "shortcut-exe"
     end
     if not launch then skipped["no-launcher"] = skipped["no-launcher"] + 1 end
-    out[#out + 1] = { key = key, title = name, root = root, launch = launch }
+    sources[via] = (sources[via] or 0) + 1
+    out[#out + 1] = { key = key, title = name, root = root, launch = launch,
+      via = via, resolve = resolve_how or "none", has_xml = xml ~= nil }
   end
   for _, e in ipairs(uninstall().entries()) do
-    if ea.is_ea_entry(e) then add("u-" .. tostring(e.key), e.values.DisplayName, e.values.InstallLocation) end
+    if ea.is_ea_entry(e) then
+      local root = ea.root_of_entry(e)
+      add("u-" .. tostring(e.key), e.values.DisplayName, root, "uninstall")
+    end
   end
-  for _, base in ipairs({ KEY_EA_GAMES, KEY_EA_ELECTRONIC }) do
+  for _, base in ipairs(EA_REG_32) do
     for rel, values in pairs(reg().query(base)) do
       local dir = values["Install Dir"] or values.InstallDir
-      if rel ~= "" and not rel:find("\\", 1, true) and rel ~= "ea desktop" and dir then add("k-" .. rel, nil, dir) end -- os-ok
+      if rel ~= "" and not rel:find("\\", 1, true) and rel ~= "ea desktop" and dir then add("k-" .. rel, nil, dir, "reg32") end -- os-ok
+    end
+  end
+  for _, base in ipairs(EA_REG_64) do
+    for rel, values in pairs(reg().query(base)) do
+      local dir = values["Install Dir"] or values.InstallDir
+      if rel ~= "" and not rel:find("\\", 1, true) and rel ~= "ea desktop" and dir then add("k-" .. rel, nil, dir, "reg64") end -- os-ok
+    end
+  end
+  -- Shortcut-folder fallback: any existing Steam shortcut whose exe folder (or parent) holds __Installer\installerdata.xml.
+  for _, e in ipairs(type(opts) == "table" and type(opts.entries) == "table" and opts.entries or {}) do
+    local raw_exe = tostring(e.exe or ""):gsub('"', "")
+    if raw_exe ~= "" then
+      local dir = parent_dir(raw_exe)
+      local candidates = {}
+      if dir and dir ~= "" then
+        candidates[1] = dir
+        local up = parent_dir(dir)
+        if up and up ~= "" then candidates[2] = up end
+      end
+      for _, cand in ipairs(candidates) do
+        if not seen[norm(cand)] and exists(join(cand, "__Installer", "installerdata.xml")) then
+          local id = e.appid and tostring(e.appid) or (win(cand):match("([^\\]+)$") or "shortcut") -- os-ok
+          add("s-" .. id, e.name, cand, "shortcut", raw_exe)
+          break
+        end
+      end
     end
   end
   table.sort(out, function(a, b) return a.key < b.key end)
-  return out, skipped
+  return out, skipped, { sources = sources }
 end
 function A.ea.match(entry, games)
   for _, g in ipairs(games or {}) do if inside(entry.exe, g.root) then return g, "folder" end end
@@ -370,16 +440,16 @@ function M._reset() said = {} end
 --- One store's scan with its log lines once per session: games (or {} when the launcher is missing / off Windows), and
 --- whether the store's data was really read (a launcher found and its files parsed). ADR-0118: an empty list from a read that
 --- did not happen proves nothing is uninstalled, so callers act on "gone" only when the second value is true.
-function M.scan(id)
+function M.scan(id, opts)
   local a = A[id]
   if not a then return {}, false end
   local ok, av = pcall(a.available)
   av = ok and av or off_windows()
-  local games, skipped = {}, {}
+  local games, skipped, diag = {}, {}, nil
   local read_ok = false
   if av.launcher then
-    local ok2, g, s = pcall(a.installed)
-    if ok2 then games, skipped = g or {}, s or {} else skipped = { ["parse-failed"] = 1 } end
+    local ok2, g, s, d = pcall(a.installed, opts)
+    if ok2 then games, skipped, diag = g or {}, s or {}, d else skipped = { ["parse-failed"] = 1 } end
     read_ok = ok2 and (tonumber(skipped["parse-failed"]) or 0) == 0
   end
   if not said[id] then
@@ -389,13 +459,23 @@ function M.scan(id)
       local parts = {}
       for k, v in pairs(skipped) do if v > 0 then parts[#parts + 1] = k .. "=" .. v end end
       table.sort(parts)
-      logger:info(string.format("[store:%s] scan installed=%d skipped (%s)%s", id, #games, table.concat(parts, ", "),
-        ""))
+      local src_note = ""
+      if type(diag) == "table" and type(diag.sources) == "table" then
+        local sp = {}
+        for k, v in pairs(diag.sources) do sp[#sp + 1] = k .. "=" .. tostring(v) end
+        table.sort(sp)
+        src_note = " sources(" .. table.concat(sp, " ") .. ")"
+      end
+      logger:info(string.format("[store:%s] scan installed=%d skipped (%s)%s", id, #games, table.concat(parts, ", "), src_note))
       -- one line per game: its store id and what the plugin could make of it (never a name or a path)
       for _, g in ipairs(games) do
         local kind = (g.launch and g.launch.launch_options and g.launch.launch_options:find("://", 1, true)) and "uri" or (g.launch and "exe" or "none")
-        logger:info(string.format("[store:%s] game %s launch=%s folder=%s%s", id, tostring(g.key), kind, tostring(g.root ~= nil and g.root ~= ""),
-          id == "gog" and (" client-id-in-info=" .. tostring(g.clientId ~= nil)) or (id == "battlenet" and (" product-code=" .. tostring(g.code ~= nil)) or "")))
+        local extra = ""
+        if id == "gog" then extra = " client-id-in-info=" .. tostring(g.clientId ~= nil)
+        elseif id == "battlenet" then extra = " product-code=" .. tostring(g.code ~= nil)
+        elseif id == "ea" then extra = string.format(" via=%s resolve=%s xml=%s", tostring(g.via or "unknown"), tostring(g.resolve or "none"), tostring(g.has_xml == true))
+        end
+        logger:info(string.format("[store:%s] game %s launch=%s folder=%s%s", id, tostring(g.key), kind, tostring(g.root ~= nil and g.root ~= ""), extra))
       end
       if id == "gog" and av.data then
         local t = A.gog.db_tables()
