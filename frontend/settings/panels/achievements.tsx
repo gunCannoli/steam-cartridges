@@ -10,6 +10,7 @@ import { ADD_SERVICE_SCALE, AddServiceWindow, type Addable } from "./add-service
 import { backend as tpBackend } from "../../third-party/backend";
 import { openExophaseDialog, openGogDialog, openUbisoftDialog, openXboxDialog } from "../../third-party/dialogs";
 import { exophaseSummary } from "../../third-party/exophase-summary";
+import { EXOPHASE_ENABLED } from "../../third-party/exophase-switch";
 import { exophaseConnected, storeSignedIn } from "../../third-party/live-unlocks";
 import { storesChanged } from "../../third-party/push";
 import { gogSignIn } from "../../third-party/store-login";
@@ -21,7 +22,8 @@ interface AchievementSourceDef extends Addable {
 }
 
 // Exophase first: it needs no sign-in (the user, 2026-12-05, ADR-0127); the store sign-ins last.
-const ALL_ACHIEVEMENT_SOURCES: AchievementSourceDef[] = [
+// ADR-0137: Exophase is off, so it is neither listed nor offered.
+const ALL_ACHIEVEMENT_SOURCES: AchievementSourceDef[] = ([
     { id: "exophase", label: "Exophase" },
     { id: "retroachievements", label: "RetroAchievements" },
     { id: "console_emulators", label: "Emulators" },
@@ -29,7 +31,7 @@ const ALL_ACHIEVEMENT_SOURCES: AchievementSourceDef[] = [
     { id: "xbox", label: "Xbox" },
     { id: "gog", label: "GOG" },
     { id: "ubisoft", label: "Ubisoft" },
-];
+] as AchievementSourceDef[]).filter((s) => EXOPHASE_ENABLED || s.id !== "exophase");
 
 interface StoreAccounts {
     xbox?: { signed_in: boolean; expired?: boolean; gamertag?: string };
@@ -227,12 +229,12 @@ export function AchievementsSection() {
                                     </ItemRow>
                                 );
                             })}
-                            <ToggleRow
+                            {EXOPHASE_ENABLED && <ToggleRow
                                 label="Trophy rarity from Exophase"
                                 description="Real rarity percentages from Exophase's public pages for RPCS3, shadPS4, Vita3K and Xenia (no account; sends the game's name). Falls back to estimated rarity if Exophase is down"
                                 value={exoRarity !== false}
                                 onChange={setExoRarity}
-                            />
+                            />}
                         </>
                         <ActionRow>
                             <DialogButton onClick={() => setShowEmuModal(false)} style={BUTTON_STYLE}>

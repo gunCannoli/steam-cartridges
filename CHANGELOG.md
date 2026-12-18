@@ -7,6 +7,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.9.0-beta] - 2026-12-18
+
+### Removed
+
+- **Exophase is turned off.** Exophase's website now blocks automated requests, so the plugin no longer asks it for anything:
+  the Exophase achievement source, its sign-in, the Exophase choice when linking a game's achievements, and trophy rarity from
+  Exophase are hidden. Achievement lists you already linked from Exophase stay and keep showing. EA and Battle.net games have no
+  achievements for now, since Exophase was their only source. It can come back if Exophase offers a way in (ADR-0137).
+
+### Fixed
+
+- **Linking an EA, GOG, Ubisoft, Battle.net or Xbox game no longer fails with "check your connection".** That list is read from
+  your PC, never from the store, and on some PCs reading Windows' list of installed programs took 6 to 8 seconds of the plugin's
+  time on every scan, so other requests piled up behind it. The plugin now reads the registry directly (milliseconds instead of
+  seconds). When it is still busy, the Link window shows the games found on the last read, with a note saying so. A timeout now says the
+  plugin is busy, not that your connection is down. Game names keep characters such as ™ and ®.
+- **A slow read no longer makes installed games look uninstalled.** A list cut off before it finished is not used; the last
+  complete one is kept until the next read finishes.
+- **The log names any request that holds the plugin for 3 seconds or more** (`[rpc] <name>: slow, held the backend ... ms`), so
+  a report of a stall shows its cause.
+
 ## [0.8.7-beta] - 2026-12-16
 
 ### Added

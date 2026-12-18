@@ -21,8 +21,25 @@ local captures    = require("captures")
 
 local RPC = {}
 
--- Per-session memory of the two diagnostics below (module locals, not globals: test_globals).
+-- Per-session memory of the diagnostics below (module locals, not globals: test_globals).
 local M_signed_seen, M_error_seen, M_error_count = {}, {}, 0
+local M_slow_seen = {}
+
+-- A call that holds the backend this long (the host runs one call at a time) leaves a line.
+local SLOW_MS = 3000
+
+--- Mohamed Hany's log (0.8.7-beta, 2026-12-18): for an hour every call waited 45 s and the frontend gave up on it, but no line
+--- said which call held the backend. One line per slow call: the first 5 per method per session, then every 20th. Wall time:
+--- os.clock is CPU time off Windows (a network wait would not count), os.time is whole seconds; the larger of the two.
+local function note_slow(name, c0, t0)
+  local ms = math.max(math.floor((os.clock() - c0) * 1000), (os.time() - t0) * 1000)
+  if ms < SLOW_MS then return end
+  local n = (M_slow_seen[name] or 0) + 1
+  M_slow_seen[name] = n
+  if n <= 5 or n % 20 == 0 then
+    pcall(function() require("plog").event("rpc", string.format("%s: slow, held the backend %d ms (slow call #%d of this method)", name, ms, n)) end)
+  end
+end
 
 --- json.decode on text that is not JSON can kill the Lua host even under pcall (knowledgebase: EXCEPTION_ACCESS_VIOLATION,
 --- seen again 2026-12-02 when a probe passed a bare "https://..." term): decode only an object or array.
@@ -89,11 +106,13 @@ local function method(name, func, opts)
     local data = normalise_appids(decode_payload(payload) or {}, name)
 
     local success, result
+    local c0, t0 = os.clock(), os.time()
     if user_action then
       success, result = pcall(require("net").with_consent, func, data)
     else
       success, result = pcall(func, data)
     end
+    note_slow(name, c0, t0)
     if not success then
       logger:error("RPC " .. name .. " failed: " .. tostring(result))
       return json.encode({ error = tostring(result) })

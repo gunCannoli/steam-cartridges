@@ -80,6 +80,8 @@ export interface LinkSource {
     name: string;
     fields: { label: string; description: string; placeholder?: string }[];
     parse(values: string[]): string | undefined;
+    /** Its search reads this PC only (a store's installed games): a timeout is the plugin being busy, not the connection. */
+    local?: boolean;
     find(query: string): Promise<{ choices: LinkChoice[]; error?: string; note?: string }>;
     save(choice: LinkChoice): Promise<{ message?: string; error?: string }>;
 }
@@ -133,9 +135,13 @@ export function hashLine(status: string | undefined): string | undefined {
     return HASH_LINES[status];
 }
 
-/** Human-readable timeout message for `ms` (30 s for search/preview, 60 s for save). */
-export function timeoutText(ms: number): string {
+/**
+ * Human-readable timeout message for `ms` (30 s for search/preview, 60 s for save). `local`: the source reads this PC only, so
+ * the connection is not the cause (testers read "check your connection" as "the EA app is down", 2026-12-18).
+ */
+export function timeoutText(ms: number, local = false): string {
     const secs = Math.round(ms / 1000);
+    if (local) return `Steam Cartridges did not answer in ${secs} s: it is busy with other work (this list is read from this PC, not online). Press Retry in a moment`;
     return `did not answer in ${secs} s; check your connection and press Retry`;
 }
 

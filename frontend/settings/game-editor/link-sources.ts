@@ -10,7 +10,16 @@ import { hashLine, igdbChoice, igdbId, igdbQuery, ssId, steamChoice, steamQuery,
 import { backend as storeBackend } from "../../third-party/backend";
 import { pushGame } from "../../third-party/push";
 import { pushLinked } from "../../third-party/live-unlocks";
-import { LINKABLE_MORE, LINKABLE_STORES, achievementAdvice, ownedXboxChoices, parseStoreKey, storeChoices } from "./store-link";
+import { EXOPHASE_ENABLED } from "../../third-party/exophase-switch";
+import { LINKABLE_MORE, LINKABLE_STORES, achievementAdvice, memoAge, ownedXboxChoices, parseStoreKey, settleWithin, storeChoices } from "./store-link";
+
+/**
+ * How long the store search waits for a fresh installed-games list: with a list remembered from an earlier read, a short wait
+ * then that list; with none, a bit less than the window's own 30 s so the message says what happened.
+ */
+const LIVE_WAIT_WITH_MEMO_MS = 8_000;
+const LIVE_WAIT_MS = 25_000;
+const SIDE_CALL_MS = 5_000;
 
 /** `stores`: the linkable store kinds to list after Steam, IGDB and ScreenScraper (store-link.dropdownStores). */
 export function gameDataSources(appid: number, editor: PanelContext["editor"], stores: readonly string[] = []): LinkSource[] {
@@ -132,6 +141,7 @@ export function storeGameSource(appid: number, kind: string): LinkSource {
     return {
         id: `store:${kind}`,
         name,
+        local: true,
         fields: [{
             label: "Game title",
             description: kind === "xbox"
@@ -141,14 +151,27 @@ export function storeGameSource(appid: number, kind: string): LinkSource {
         parse: (v) => (v[0] ?? "").trim() || "*",
         async find(query) {
             const q = query === "*" ? "" : query;
-            const res = await storeBackend.storeInstalledGames(true, false, LINKABLE_MORE).catch(() => undefined);
-            if (!res || (res as { error?: string }).error) return { choices: [], error: `${name}'s installed games could not be read. Press Retry.` };
-            const choices = storeChoices(res as Record<string, unknown>, q, appid, 30, kind);
-            const accounts = await storeBackend.storeAccounts().catch(() => undefined);
-            let note = achievementAdvice(kind, accounts);
+            // Read from this PC, never from the store's servers: a slow answer means the plugin's backend is busy.
+            const remembered = storeBackend.lastInstalled(kind);
+            const live = storeBackend.storeInstalledGames(true, false, LINKABLE_MORE)
+                .then((r) => (r && !(r as { error?: string }).error ? r : undefined));
+            let res: Record<string, unknown> | undefined = await settleWithin(live, remembered ? LIVE_WAIT_WITH_MEMO_MS : LIVE_WAIT_MS);
+            let staleNote: string | undefined;
+            if (!res && remembered) {
+                res = { [kind]: remembered.games };
+                staleNote = `Listed from the read of ${memoAge(remembered.at, Date.now())}: Steam Cartridges is busy and did not answer in time. A game installed since then shows after Retry.`;
+                void storeBackend.storeLogLine("warn", `[link] ${kind} search: installed-games read slow or failed; used the list remembered (${remembered.games.length} games)`).catch(() => undefined);
+            }
+            if (!res) {
+                void storeBackend.storeLogLine("warn", `[link] ${kind} search: installed-games read slow or failed; nothing remembered`).catch(() => undefined);
+                return { choices: [], error: `${name}'s installed games are read from this PC, not from ${name}'s servers, and Steam Cartridges is busy right now. Press Retry in a moment.` };
+            }
+            const choices = storeChoices(res, q, appid, 30, kind);
+            const accounts = await settleWithin(storeBackend.storeAccounts(), SIDE_CALL_MS);
+            let note = [staleNote, achievementAdvice(kind, accounts)].filter(Boolean).join("\n") || undefined;
             if (kind === "xbox") {
                 if (accounts?.xbox?.signed_in === true) {
-                    const owned = await storeBackend.storeOwnedXbox().catch(() => undefined);
+                    const owned = await settleWithin(storeBackend.storeOwnedXbox(), LIVE_WAIT_WITH_MEMO_MS);
                     const taken = new Set(choices.map((c) => c.key));
                     choices.push(...ownedXboxChoices(owned, q, taken));
                     if (owned?.error) note = [`Your Xbox library could not be read (${owned.error}); only installed games are listed.`, note].filter(Boolean).join("\n");
@@ -271,5 +294,7 @@ export function achievementSources(appid: number, packs: AchievementPackInfo[]):
     };
 
     // A store game is linked from the Game data source card (one entry per store, ADR-0129), not from here.
-    return safePacks.length > 0 ? [ra, exophase, pack, none] : [ra, exophase, none];
+    // ADR-0137: Exophase is off, so it is not offered (a list linked before keeps showing).
+    const exo = EXOPHASE_ENABLED ? [exophase] : [];
+    return safePacks.length > 0 ? [ra, ...exo, pack, none] : [ra, ...exo, none];
 }

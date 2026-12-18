@@ -46,7 +46,7 @@ export function LinkWizard({ source, title, closeModal, onDone }: { source: Link
             setStep({ at: "confirm", choices: res.choices, picked: 0, note: res.note });
         } catch (err) {
             if (token !== attempt.current) return;
-            const msg = (err as Error)?.message === "timeout" ? timeoutText(FIND_TIMEOUT_MS) : String((err as Error)?.message ?? err);
+            const msg = (err as Error)?.message === "timeout" ? timeoutText(FIND_TIMEOUT_MS, source.local === true) : String((err as Error)?.message ?? err);
             setStep({ at: "result", ok: false, text: msg, failedAt: "find" });
         }
     }

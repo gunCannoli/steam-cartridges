@@ -13,6 +13,7 @@
 --- Stored in data_dir .env (via web_config): exophase_username, exophase_profile_id, exophase_services. Never logged.
 
 local json   = require("json")
+local switch = require("exophase_switch")
 local logger = require("logger")
 
 local M = {}
@@ -412,6 +413,8 @@ end
 
 --- Public status for the settings panel and diagnostics.
 function M.status()
+  -- ADR-0137: off, so every caller (store fallbacks, the settings panel, the report) sees it as not set up.
+  if not switch.ENABLED then return { configured = false, disabled = true } end
   local user = stored("exophase_username")
   local pid  = stored("exophase_profile_id")
   if not user or not pid or not pid:match("^%d+$") then
@@ -427,6 +430,7 @@ end
 
 --- Validate a public Exophase username and save its numeric profile id.
 function M.set_user(username)
+  if not switch.on("set_user") then return { ok = false, error = switch.MESSAGE } end
   local u = tostring(username or ""):gsub("^%s+", ""):gsub("%s+$", "")
   -- Also accept a pasted profile URL like https://www.exophase.com/user/foo/
   u = u:match("exophase%.com/user/([^/%?#]+)") or u
@@ -546,6 +550,7 @@ end
 --- Fetch achievements for one game on `store` ("ea"|"xbox"|"epic"|"gog"|"ubisoft"|"battlenet") matched by `title`.
 --- Returns { source = "exophase", key, title, achievements, unlocks } or nil, reason.
 function M.achievements(store, title)
+  if not switch.on("achievements") then return nil, switch.REASON end
   if is_paused() then
     return nil, "paused (" .. tostring(pause_why or "unavailable") .. ")"
   end
@@ -715,6 +720,7 @@ end
 --- Returns { unlocks, env, match = "slug"|"exact"|"base"|"contains", earned = n } or nil and why: "not configured",
 --- "paused (...)", "no platform", "not on profile", "no player id", or a fetch error. Each outcome is one log line.
 function M.earned_for_page(page_url, title)
+  if not switch.on("earned") then return nil, switch.REASON end
   if is_paused() then return nil, "paused (" .. tostring(pause_why or "unavailable") .. ")" end
   local pid = stored("exophase_profile_id")
   if not pid or not pid:match("^%d+$") then return nil, "not configured" end

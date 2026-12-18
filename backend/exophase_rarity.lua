@@ -124,6 +124,7 @@ end
 
 --- The archive search's games for one console: { { title, total, url } }, or nil and why.
 function M.search(title, platform)
+  if not require("exophase_switch").on("search") then return nil, "disabled" end
   local body, why = fetch(string.format(M.SEARCH_URL, url_encode(title)), true)
   if not body then return nil, why end
   local ok, doc = pcall(json.decode, body)
@@ -194,6 +195,7 @@ local function key_of(req) return tostring(req.platform) .. "|" .. norm(req.titl
 
 --- The rarity of one emulator list (see the header). Cached answers first; a miss is remembered.
 function M.lookup(req)
+  if not require("exophase_switch").on("rarity") then return nil, "disabled" end
   if type(req) ~= "table" or not M.PLATFORMS[tostring(req.platform)] or norm(req.title) == "" then return nil, "bad request" end
   local list = type(req.achievements) == "table" and req.achievements or {}
   if #list == 0 then return nil, "empty list" end
@@ -286,6 +288,7 @@ end
 function M.page(text)
   local url, slug = M.page_url(text)
   if not url then return nil, "address" end
+  if not require("exophase_switch").on("page") then return nil, "disabled" end
   if M.paused() then return nil, "paused" end
   local body, why = fetch(url, false)
   if not body then return nil, why end

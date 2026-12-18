@@ -9,6 +9,7 @@
 import { backend } from "./backend";
 import { logger } from "./logger";
 import { setting } from "./settings/current";
+import { EXOPHASE_ENABLED } from "./exophase-switch";
 
 const START_DELAY_MS = 90_000;
 const GAP_MS = 4_000;
@@ -57,6 +58,10 @@ export async function runRarityFill(core: RarityCore, opts: { delayMs?: number; 
         if (typeof core?.listAchievementSetsForRarity !== "function" || typeof core?.reportAchievementRarity !== "function") {
             logger.note("[exophase:rarity] not run: the core is older than API 1.4.0 (steam-cartridges 0.7.9-beta+)");
             return { ...result, stopped: "core-too-old" };
+        }
+        if (!EXOPHASE_ENABLED) {
+            logger.note("[exophase:rarity] not run: Exophase is off (ADR-0137); lists keep their rarity");
+            return { ...result, stopped: "exophase-off" };
         }
         await wait(opts.delayMs ?? START_DELAY_MS);
         if (setting("exophaseRarity") === false) {

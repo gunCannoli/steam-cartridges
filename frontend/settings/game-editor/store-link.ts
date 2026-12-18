@@ -4,6 +4,7 @@
  */
 import { toUnsigned } from "../../kernel/appid.ts";
 import { looseTitle, normTitle } from "../../third-party/titles.ts";
+import { EXOPHASE_ENABLED } from "../../third-party/exophase-switch.ts";
 import type { LinkChoice } from "./link-wizard-state.ts";
 
 /** The stores a shortcut can be linked to (shortcut_links.KINDS), with their names. */
@@ -43,16 +44,19 @@ export interface AccountState {
  * achievements once signed in; EA and Battle.net have them only through Exophase. Exophase is recommended only when it is not
  * added yet, and the sign-in only when the account is not signed in.
  */
-export function achievementAdvice(kind: string, a: AccountState | undefined): string | undefined {
-    const exophase = a?.exophase?.configured === true;
+export function achievementAdvice(kind: string, a: AccountState | undefined, exophaseOn: boolean = EXOPHASE_ENABLED): string | undefined {
+    const exophase = exophaseOn && a?.exophase?.configured === true;
     const own = kind === "xbox" || kind === "gog" || kind === "ubisoft";
     if (own) {
         if ((a as Record<string, { signed_in?: boolean } | undefined> | undefined)?.[kind]?.signed_in === true) return undefined;
         const name = LINKABLE_STORES[kind] ?? kind;
+        // ADR-0137: Exophase off, so the sign-in is the only way.
+        if (!exophaseOn) return `For its achievements, sign in to ${name} (Settings › Achievements › Add source).`;
         return exophase
             ? `Its achievements need a ${name} sign-in (Settings › Achievements › Add source); until then Exophase gives them.`
             : `For its achievements, sign in to ${name} or add Exophase (Settings › Achievements › Add source).`;
     }
+    if (!exophaseOn) return `${LINKABLE_STORES[kind] ?? kind} achievements are not available: they came only through Exophase, which is turned off.`;
     return exophase ? undefined : `${LINKABLE_STORES[kind] ?? kind} achievements come through Exophase: add it under Settings › Achievements › Add source.`;
 }
 
@@ -133,4 +137,76 @@ export function ownedXboxChoices(owned: { games?: unknown } | undefined, query: 
     }
     out.sort((a, b) => a.label.localeCompare(b.label));
     return out.slice(0, max);
+}
+
+/** One store's installed games as last read (kept small: what storeChoices reads). */
+export interface InstalledMemoEntry {
+    at: number;
+    games: { key: string; title: string; inLibrary?: number; noise?: boolean }[];
+}
+export type InstalledMemo = Record<string, InstalledMemoEntry>;
+
+/**
+ * The memo after a StoreInstalledGames answer (pure): each linkable store the call asked for (`asked`; all when omitted) and
+ * the answer lists replaces its entry, the rest stay (a store not asked for answers empty). An answer with an error, or that
+ * is not an object, changes nothing. An empty Lua list arrives as `{}` (guardrail 21): an
+ * empty object is an empty list here; any other non-array leaves that store's entry as it was.
+ */
+export function rememberInstalled(memo: InstalledMemo, res: unknown, now: number, asked?: readonly string[]): InstalledMemo {
+    if (!res || typeof res !== "object" || typeof (res as { error?: unknown }).error === "string") return memo;
+    const next: InstalledMemo = { ...memo };
+    for (const kind of Object.keys(LINKABLE_STORES)) {
+        if (asked && !asked.includes(kind)) continue;
+        const raw = (res as Record<string, unknown>)[kind];
+        const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Object.keys(raw).length === 0 ? [] : undefined;
+        if (!list) continue;
+        const games: InstalledMemoEntry["games"] = [];
+        for (const g of list as InstalledGame[]) {
+            if (!g || typeof g !== "object" || typeof g.key !== "string" || typeof g.title !== "string") continue;
+            games.push({
+                key: g.key,
+                title: g.title,
+                ...(typeof g.inLibrary === "number" ? { inLibrary: g.inLibrary } : {}),
+                ...(g.noise === true ? { noise: true } : {}),
+            });
+        }
+        next[kind] = { at: now, games };
+    }
+    return next;
+}
+
+/** A memo read back from storage (pure): only well-formed entries of linkable stores; anything else is dropped. */
+export function parseInstalledMemo(text: string | null | undefined): InstalledMemo {
+    if (!text) return {};
+    let raw: unknown;
+    try { raw = JSON.parse(text); } catch { return {}; }
+    if (!raw || typeof raw !== "object") return {};
+    const out: InstalledMemo = {};
+    for (const kind of Object.keys(LINKABLE_STORES)) {
+        const e = (raw as Record<string, unknown>)[kind] as Partial<InstalledMemoEntry> | undefined;
+        if (e && typeof e.at === "number" && Array.isArray(e.games)) out[kind] = rememberInstalled({}, { [kind]: e.games }, e.at)[kind]!;
+    }
+    return out;
+}
+
+/** `work`'s answer, or undefined after `ms` (or when it fails). Never cancels `work`. */
+export function settleWithin<T>(work: Promise<T>, ms: number, timer: (fn: () => void, delay: number) => unknown = setTimeout): Promise<T | undefined> {
+    return new Promise((resolve) => {
+        let done = false;
+        timer(() => { if (!done) { done = true; resolve(undefined); } }, ms);
+        work.then(
+            (v) => { if (!done) { done = true; resolve(v); } },
+            () => { if (!done) { done = true; resolve(undefined); } },
+        );
+    });
+}
+
+/** "3 min ago" style age of a memo entry (pure). */
+export function memoAge(at: number, now: number): string {
+    const mins = Math.max(0, Math.round((now - at) / 60_000));
+    if (mins < 1) return "less than a minute ago";
+    if (mins < 60) return `${mins} min ago`;
+    const hours = Math.round(mins / 60);
+    if (hours < 48) return `${hours} h ago`;
+    return `${Math.round(hours / 24)} days ago`;
 }
