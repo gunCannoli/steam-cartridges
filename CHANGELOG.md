@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
-## [0.9.0-beta] - 2026-12-18
+## [0.8.8-beta] - 2026-12-18
 
 ### Removed
 
