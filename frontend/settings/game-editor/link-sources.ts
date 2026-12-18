@@ -190,8 +190,18 @@ export function storeGameSource(appid: number, kind: string): LinkSource {
         async save(choice) {
             const k = parseStoreKey(choice.key);
             if (!k) return { error: "Not a store game." };
-            const r = await storeBackend.storeLinkShortcut(appid, k.kind, k.key, "user").catch(() => undefined);
-            if (!r?.ok) return { error: "The link could not be saved." };
+            let saveErr: unknown;
+            const r = await storeBackend.storeLinkShortcut(appid, k.kind, k.key, "user").catch((e) => {
+                saveErr = e;
+                return undefined;
+            });
+            if (!r?.ok) {
+                const msg = saveErr ? String((saveErr as Error)?.message ?? saveErr) : "";
+                if (/timeout/i.test(msg)) {
+                    return { error: "Steam Cartridges was busy and did not answer in time. Press Retry in a moment." };
+                }
+                return { error: "The link could not be saved." };
+            }
             // A list linked by hand before (Exophase, RetroAchievements, a pack) gives way to the store's.
             await backend.clearAchievementSource(appid).catch(() => undefined);
             if (k.kind === "xbox") await pushGame(appid);

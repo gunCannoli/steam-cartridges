@@ -22,6 +22,7 @@ M.deps = {
   reg = nil,        -- the reg_read module
   uninstall = nil,  -- the uninstall_entries module
   sqlite = nil,     -- the sqlite_ro module
+  now = nil,        -- fun() -> seconds ; nil = os.time
 }
 
 M.IDS = { "gog", "ubisoft", "battlenet", "ea" }
@@ -434,15 +435,25 @@ end
 function A.ea.install_action() return nil end -- no link opens an install page without the game's offer id (known only after sign-in)
 
 -- ---------------------------------------------------------------- the § 4.9 lines
+local SCAN_TTL = 60
 local said = {}
-function M._reset() said = {} end
+local scan_cache = {}
+function M._reset() said = {}; scan_cache = {} end
 
 --- One store's scan with its log lines once per session: games (or {} when the launcher is missing / off Windows), and
 --- whether the store's data was really read (a launcher found and its files parsed). ADR-0118: an empty list from a read that
 --- did not happen proves nothing is uninstalled, so callers act on "gone" only when the second value is true.
+--- Cached SCAN_TTL seconds per store so LibraryScan (which calls match_entry for every shortcut) is O(N) instead of O(N^2).
 function M.scan(id, opts)
   local a = A[id]
   if not a then return {}, false end
+  local now = (M.deps.now or os.time)()
+  local want_entries = type(opts) == "table" and type(opts.entries) == "table"
+  local fresh = type(opts) == "table" and opts.fresh == true
+  local c = scan_cache[id]
+  if c and not fresh and (now - c.at) < SCAN_TTL and (not want_entries or c.with_entries) then
+    return c.games, c.read_ok
+  end
   local ok, av = pcall(a.available)
   av = ok and av or off_windows()
   local games, skipped, diag = {}, {}, nil
@@ -452,6 +463,7 @@ function M.scan(id, opts)
     if ok2 then games, skipped, diag = g or {}, s or {}, d else skipped = { ["parse-failed"] = 1 } end
     read_ok = ok2 and (tonumber(skipped["parse-failed"]) or 0) == 0
   end
+  scan_cache[id] = { at = now, games = games, read_ok = read_ok, with_entries = want_entries }
   if not said[id] then
     said[id] = true
     logger:info(string.format("[store:%s] available os=%s launcher=%s via=%s data=%s", id, tostring(av.os), tostring(av.launcher), av.via, tostring(av.data)))

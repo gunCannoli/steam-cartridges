@@ -432,7 +432,7 @@ function M.installed_games(ctx)
   end
   for _, id in ipairs(type(ctx.more) == "table" and ctx.more or {}) do
     if more.adapters[id] then
-      local games_m, read_ok = more.scan(id, id == "ea" and { entries = all_entries() } or nil)
+      local games_m, read_ok = more.scan(id, { fresh = true, entries = id == "ea" and all_entries() or nil })
       if read_ok == nil then read_ok = #games_m > 0 end -- an injected scan that does not say: only a non-empty list is a read
       if not read_ok then unread_more[#unread_more + 1] = id end
       local present_m, by_appid = {}, {}

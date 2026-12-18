@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.9.1-debug] - 2026-12-18
+
+### Fixed
+
+- **Fixed a multi-minute backend stall during Library Scan on large libraries.** Store scans for GOG, Ubisoft Connect,
+  Battle.net, and EA app are now cached for 60 seconds during a scan instead of re-running for every shortcut, preventing
+  "The link could not be saved." RPC timeouts when saving a store link while a scan is running.
+- **Clearer error when saving a store link times out.** If the backend is busy when you click Confirm, the Link window now
+  says Steam Cartridges is busy instead of "The link could not be saved."
+
 ## [0.8.9-beta] - 2026-12-18
 
 ### Fixed
