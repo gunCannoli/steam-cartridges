@@ -17,7 +17,7 @@ local M = {}
 
 local FLAG_KEYS = { "unlocked", "achieved", "earned", "completed", "done", "unlock", "isunlocked", "isachieved" }
 local TIME_KEYS = { "unlock_time", "unlocked_time", "unlocktime", "unlockedat", "earned_time", "earnedtime",
-  "earned_at", "achieved_time", "timestamp", "time", "date" }
+  "earned_at", "unlocked_at", "achieved_time", "timestamp", "time", "date" }
 local ID_KEYS = { "id", "apiname", "api_name", "name", "key" }
 local LIST_WORDS = { "unlock", "achiev", "earn", "troph", "complet", "done" }
 local LINE_WORDS = { "unlock", "earn", "achiev", "troph" }

@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.9.2-beta] - 2026-12-20
+
+### Fixed
+
+- **Play bar keeps tracked playtime after Steam refreshes game details.** The play bar props proxy now returns the tracked
+  playtime for `details`, preventing MobX instance re-renders from falling back to Steam's own playtime count. Thanks to
+  [@ajsem1337](https://github.com/ajsem1337) (#13).
+- **Achievement unlock detection reads `unlocked_at` timestamps.** JSON unlock files that store unlock times under
+  `"unlocked_at"` now preserve their real unlock timestamps instead of stamping when first seen. Thanks to
+  [@ajsem1337](https://github.com/ajsem1337) (#13).
+
 ## [0.8.9.1-debug] - 2026-12-18
 
 ### Fixed
