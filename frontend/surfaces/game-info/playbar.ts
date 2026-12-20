@@ -49,6 +49,9 @@ function hookPlayBarProps(componentClass: any): void {
                                 if (prop === "overview") {
                                     return createPatchedOverview(overview);
                                 }
+                                // MobX gives an instance its own render, so a refresh of the details never reaches the patched
+                                // prototype render: the tracked playtime has to come from the props themselves.
+                                if (prop === "details") return withPlaytime(Reflect.get(target, prop, receiver), overview.appid);
                                 return Reflect.get(target, prop, receiver);
                             },
                         });
