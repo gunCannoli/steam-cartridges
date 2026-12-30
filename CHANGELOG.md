@@ -7,6 +7,49 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.8.9.6-beta] - 2026-12-29
+
+### Added
+
+- **Toggle individual achievement sets on or off per game.** In Properties › Cartridge (and the Game Data editor), when
+  a game has multiple achievement sets (such as RetroAchievements subsets, Steam DLC sets, or PS3/PS4 DLC trophy sets),
+  the Achievements card now lists each detected set with its achievement count and a toggle to disable or re-enable it.
+  Disabled sets are persisted per shortcut (`disabled_groups` in `achievements.json`), hidden immediately from the app
+  page, full Achievements view, progress bar, and Overlay, and preserved across achievement refreshes.
+- **More modern platforms in Library Setup (#15).** Added PlayStation 5 (IGDB 167), Xbox One (IGDB 49), Xbox Series X|S
+  (IGDB 169), and Switch 2 (IGDB 508) to the platform list and tag matching so console ports and modern titles can be
+  selected manually when linking a game.
+
+### Fixed
+
+- **Playtime no longer flickers or disagrees between Desktop and Big Picture Mode.**
+  - Hooked `appDetailsStore.GetAppDetails` with a non-mutating playtime proxy (`nPlaytimeForever`,
+    `nPlaytimeLastTwoWeeks`, `rtLastTimePlayed`) and MobX change notifications (`notifyPlaytimeDetailsChanged`) so Big
+    Picture Mode's App Details page and every `useAppDetails` consumer show the exact same tracked playtime as Desktop's
+    PlayBar and Big Picture Home.
+  - Removed the `this.props = { ... }` overwrite inside `PlayBar.prototype.render` (which froze stale playtime proxies
+    onto `_nsga_raw_props` and double-wrapped them on later renders), and unwrapped prior playtime proxies in
+    `withPlaytime`.
+  - Normalized signed vs. unsigned 32-bit shortcut appids across `app/playtime.ts`, `playbar.ts`, and
+    `library-home/grid.ts`, preserved loaded playtime totals on transient `undefined` reloads, and also hooked
+    `appStore.OnAppOverviewChange` so overview refreshes on Desktop ↔ Big Picture switches keep tracked playtime without
+    flickering back to `0`.
+- **No unhandled rejections when `EnsureFresh` times out during startup (#16).** Frontend callers (`identity`, `metadata`,
+  `achievements`, `artwork`, `media`, `ingest`, and `view`) now catch RPC transport timeouts cleanly instead of leaking
+  unhandled rejections, preserving cached disk data on `noNetwork` reads. Background startup store-report scans also run
+  one store per call (`store:<id>`) so view-lane `EnsureFresh` calls can interleave between stores.
+- **Broader PCSX2, RetroArch, and shadPS4 detection (#17).**
+  - **RetroArch:** now checks Steam installations (including secondary `libraryfolders.vdf` libraries), Windows installer
+    roots (`<SystemDrive>/RetroArch-Win64`, `RetroArch-Win32`, `RetroArch`), `%LOCALAPPDATA%/RetroArch`, `Program Files`,
+    `Downloads`, and sibling folders of other detected emulators.
+  - **PCSX2:** now recognizes `pcsx2-qt.exe`, `pcsx2-qtx64-avx2.exe`, `pcsx2.exe`, and `portable.ini`, checks
+    `OneDrive/Documents/PCSX2/inis/PCSX2.ini` (and fixes a Lua table hole that skipped `Documents`/`AppData` when no PCSX2
+    shortcut existed yet), and scans `Program Files`, `LocalAppData/Programs`, `Downloads`, and sibling emulator folders.
+  - **shadPS4 (and RPCS3):** trophy directory checks now use `dir_exists` instead of `file_exists`, shadPS4 also checks
+    `config.toml`, `user/config.toml`, and `<user>/trophy` under `%APPDATA%/shadPS4` / `%LOCALAPPDATA%/shadPS4` / Linux
+    data roots, and both are discovered in sibling folders of other detected emulators. Added a privacy-safe
+    `[retroachievements] emulator status:` sensor log line.
+
 ## [0.8.9.2-beta] - 2026-12-20
 
 ### Fixed

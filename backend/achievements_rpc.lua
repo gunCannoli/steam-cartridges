@@ -41,6 +41,12 @@ RPC.CartridgesAchievementsResetSources = method("CartridgesAchievementsResetSour
   return require("achievements_reset").sources(shortcut_appid, data.native_appid)
 end)
 
+RPC.CartridgesAchievementsSetDisabledGroups = method("CartridgesAchievementsSetDisabledGroups", function(data)
+  local shortcut_appid = normalize_appid(data.shortcut_appid)
+  if not shortcut_appid then error("missing shortcut_appid") end
+  return store.set_disabled_groups(shortcut_appid, data.disabled_groups)
+end)
+
 RPC.CartridgesAchievementsGetRetroStatus = method("CartridgesAchievementsGetRetroStatus", function(data)
   local ra = require("retroachievements")
   return ra.get_emulator_status()

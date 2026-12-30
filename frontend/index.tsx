@@ -90,6 +90,7 @@ import {
 import {
     createGameInfoSurface,
     applyGameInfoDefault,
+    notifyPlaytimeDetailsChanged,
     reapplyDescriptions,
     refreshGameInfoInstances,
 } from "./surfaces/game-info";
@@ -683,6 +684,7 @@ const playtime = createPlaytime({
     steamCounts: () => steamShortcutPlaytimes(),
     changed: (appid) => {
         refreshGameInfoInstances();
+        notifyPlaytimeDetailsChanged(appid);
         void refreshLibraryHome(appid);
     },
     log: (message) => logger.info(message),
@@ -737,6 +739,7 @@ function startPlaytime(): void {
         if (key !== "playtimeMode") return;
         void begin();
         refreshGameInfoInstances();
+        notifyPlaytimeDetailsChanged();
         void refreshLibraryHome();
         backend.logEvent("playtime", `setting changed: ${playtimeState()}`);
     });

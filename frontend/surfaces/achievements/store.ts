@@ -498,7 +498,7 @@ export function setShortcutAchievements(
 /** Per shortcut and achievement: the last grey picture a locked achievement showed (see updateShortcutState). */
 const lockedShown = new Map<number, Map<string, string>>();
 /** The last state given per shortcut: the list is built again when a grey picture becomes ready. */
-const lastState = new Map<number, { nativeAppId: number; schema: AchievementSchemaRecord | undefined; unlocks: Record<string, AchievementUnlockRecord> }>();
+const lastState = new Map<number, { nativeAppId: number; schema: AchievementSchemaRecord | undefined; unlocks: Record<string, AchievementUnlockRecord>; disabledGroups?: readonly number[] }>();
 /** Which shortcuts wait for which grey picture: a ready picture rebuilds only those (0.7.6; it used to rebuild every game). */
 const waitingOn = new Map<string, Set<number>>();
 let gamesRebuilt = 0;
@@ -512,7 +512,7 @@ const rebuild = (urls: Set<string>) => {
         const st = lastState.get(id);
         if (!st) continue;
         gamesRebuilt++;
-        updateShortcutState(id, st.nativeAppId, st.schema, st.unlocks);
+        updateShortcutState(id, st.nativeAppId, st.schema, st.unlocks, st.disabledGroups);
     }
     greySensor();
 };
@@ -556,6 +556,7 @@ export function updateShortcutState(
     nativeAppId: number,
     schema: AchievementSchemaRecord | undefined,
     unlocks: Record<string, AchievementUnlockRecord> = {},
+    disabledGroups?: readonly number[],
 ): SteamAppAchievements | null {
     const rawId = shortcutAppId >>> 0;
     if (schema) {
@@ -591,10 +592,21 @@ export function updateShortcutState(
         const made = achievementIcon(grey, rawId);
         if (id) shown.set(id, made);
         return made;
-    });
-    lastState.set(rawId, { nativeAppId, schema, unlocks });
+    }, disabledGroups);
+    lastState.set(rawId, { nativeAppId, schema, unlocks, disabledGroups });
     if (built) {
         setShortcutAchievements(rawId, built);
+    } else if (achievementsMap.has(rawId)) {
+        // Every set was disabled by the user: publish an empty achievements object so Steam hides the section immediately.
+        setShortcutAchievements(rawId, {
+            nTotal: 0,
+            nAchieved: 0,
+            vecHighlight: [],
+            vecAchieved: [],
+            vecUnachieved: [],
+            vecAchievedHidden: [],
+            vecHidden: [],
+        });
     }
     return built;
 }

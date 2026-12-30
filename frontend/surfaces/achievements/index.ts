@@ -56,6 +56,7 @@ export function createAchievementsSurface(d: SurfaceDeps & { log?: (message: str
                 record?.identity?.data?.native?.appid ?? part.data.schema.native_appid ?? 0,
                 part.data.schema,
                 part.data.unlocks,
+                part.data.disabled_groups,
             );
         },
         clear() {},

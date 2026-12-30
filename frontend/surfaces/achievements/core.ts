@@ -11,10 +11,25 @@ export function buildSteamAchievements(
     unlocks: Record<string, AchievementUnlockRecord> = {},
     /** `id` is given for a locked achievement only. */
     iconOf: (icon: string | undefined, needsGrey?: boolean, id?: string) => string = (icon) => icon ?? "",
+    /** Group IDs disabled by the user in Properties > Cartridge (asList handles Lua `{}`). */
+    disabledGroups?: readonly number[],
 ): SteamAppAchievements | null {
     // asList: an empty list crosses the backend as `{}` (K1), which is not iterable.
-    const items = schema ? asList<AchievementSchemaItem>(schema.achievements) : [];
-    if (!schema || items.length === 0) {
+    const allItems = schema ? asList<AchievementSchemaItem>(schema.achievements) : [];
+    if (!schema || allItems.length === 0) {
+        return null;
+    }
+
+    const disabled = new Set(
+        asList<number>(disabledGroups).filter((n): n is number => typeof n === "number" && Number.isFinite(n)),
+    );
+    const items = disabled.size > 0
+        ? allItems.filter((item) => {
+            const gid = typeof item.group_id === "number" && Number.isFinite(item.group_id) ? item.group_id : 0;
+            return !disabled.has(gid);
+        })
+        : allItems;
+    if (items.length === 0) {
         return null;
     }
 
@@ -67,7 +82,7 @@ export function buildSteamAchievements(
     const seenGroups = new Set<number>();
     const vecGroups: SteamAchievementGroup[] = [];
     for (const g of rawGroups) {
-        if (!g || typeof g.id !== "number" || !Number.isFinite(g.id) || seenGroups.has(g.id)) continue;
+        if (!g || typeof g.id !== "number" || !Number.isFinite(g.id) || seenGroups.has(g.id) || disabled.has(g.id)) continue;
         seenGroups.add(g.id);
         vecGroups.push({
             id: g.id,
@@ -79,7 +94,7 @@ export function buildSteamAchievements(
     vecGroups.sort((a, b) => a.order - b.order || a.id - b.id);
 
     return {
-        nTotal: schema.total || items.length,
+        nTotal: disabled.size > 0 ? items.length : (schema.total || items.length),
         nAchieved: achieved.length,
         vecHighlight,
         vecAchieved: achieved,

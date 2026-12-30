@@ -941,6 +941,16 @@ end
 function M.log_report(settings, full, part)
   local n = 0
   local function say(s) n = n + 1 logger:info("[report] " .. s) end
+  if full ~= false and type(part) == "string" and part:sub(1, 6) == "store:" then
+    -- One store scan per call (ADR-0060 / Issue #16): keeps each background call short so view-lane EnsureFresh can interleave.
+    local id = part:sub(7)
+    local more = M.deps.more_local or require("store_more_local")
+    local c = 0
+    pcall(function() c = #more.scan(id, id == "ea" and { entries = all_entries() } or nil) end)
+    say(string.format("store %s installed=%d", id, c))
+    if id == "ea" then pcall(function() (M.deps.ea_local or require("store_ea_local")).scan() end) end
+    return n
+  end
   if full ~= false and part == "stores" then
     -- the per-store scans, sent a minute after start (they read every launcher's files)
     local more = M.deps.more_local or require("store_more_local")

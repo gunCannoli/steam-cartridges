@@ -347,6 +347,14 @@ export const backend = {
             { shortcut_appid: appid, native_appid: native },
         );
     },
+    /** Saves which achievement set/group IDs are disabled for a shortcut (Properties > Cartridge). */
+    setDisabledAchievementGroups(appid: number, disabledGroups: number[]): Promise<{ ok?: boolean; disabled_groups?: number[]; error?: string }> {
+        return call<{ ok?: boolean; disabled_groups?: number[]; error?: string }>(
+            "CartridgesAchievementsSetDisabledGroups",
+            { shortcut_appid: appid, disabled_groups: disabledGroups },
+            { lane: "view" },
+        );
+    },
     /** Shortcuts not seen before (M7a). The first call seeds the library and returns none. */
     getNewShortcuts(opts?: CallOptions): Promise<{ shortcuts?: unknown }> {
         return call<{ shortcuts?: unknown }>("GetNewShortcuts", {}, opts);

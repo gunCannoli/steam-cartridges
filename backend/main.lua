@@ -76,6 +76,7 @@ SteamStoreRecordIcon     = STORE_RPC.SteamStoreRecordIcon
 CartridgesAchievementsUnlock       = ACH_RPC.CartridgesAchievementsUnlock
 CartridgesAchievementsReset        = ACH_RPC.CartridgesAchievementsReset
 CartridgesAchievementsResetSources = ACH_RPC.CartridgesAchievementsResetSources
+CartridgesAchievementsSetDisabledGroups = ACH_RPC.CartridgesAchievementsSetDisabledGroups
 CartridgesAchievementsGetRetroStatus = ACH_RPC.CartridgesAchievementsGetRetroStatus
 CartridgesAchievementsGetNativePortsStatus = ACH_RPC.CartridgesAchievementsGetNativePortsStatus
 

@@ -3,7 +3,7 @@ import { afterPatch } from '@steambrew/client';
 import { Steam, waitFor } from 'steambrew-utils';
 import { logger } from '../../logger';
 import type { SurfaceDeps } from '../../kernel/surface';
-import { isShortcutAppId } from '../../kernel/appid';
+import { isShortcutAppId, toUnsigned } from '../../kernel/appid';
 import { applyOverviewEnrichment, type OverviewPlaytime } from './core';
 
 export { applyOverviewEnrichment, type OverviewPlaytime };
@@ -72,10 +72,15 @@ function collectionStore(): Record<PropertyKey, unknown> | undefined {
     | undefined;
 }
 
-/** Notify MobX observers of `appStore.m_mapApps.get(appid)` (covers non-observable `K` instances at boot). */
+/** Notify MobX observers of `appStore.m_mapApps.get(appid)` (covers non-observable `K` instances at boot and signed/unsigned keys). */
 function notifyOverviewChanged(appid: number): void {
   try {
-    appStore()?.m_mapApps?.data_?.get?.(appid)?.reportChanged?.();
+    const dataMap = appStore()?.m_mapApps?.data_;
+    if (!dataMap || typeof dataMap.get !== 'function') return;
+    const u = toUnsigned(appid) ?? appid;
+    dataMap.get(u)?.reportChanged?.();
+    const signed = u | 0;
+    if (signed !== u) dataMap.get(signed)?.reportChanged?.();
   } catch {
     /* ignore: MobX internals are best-effort */
   }
@@ -87,10 +92,12 @@ function notifyOverviewChanged(appid: number): void {
  * @returns true when a value was actually changed.
  */
 function enrich(overview: Steam.AppOverview): boolean {
+  const id = toUnsigned(overview.appid);
+  if (id === undefined) return false;
   return applyOverviewEnrichment(
     overview,
-    deps.stats.get(overview.appid),
-    deps.playtime.of(overview.appid),
+    deps.stats.get(id),
+    deps.playtime.of(id),
   );
 }
 
@@ -140,6 +147,42 @@ export async function register(): Promise<VoidFunction | undefined> {
     },
   );
 
+  // Also patch appStore.OnAppOverviewChange (when present) so overview refreshes on Desktop <-> Big Picture
+  // switches or game exit re-apply playtime immediately before React paints (no 0 -> X flicker).
+  let appStoreUnpatch: VoidFunction | undefined;
+  try {
+    const aStore = appStore() as Record<PropertyKey, unknown> | undefined;
+    if (aStore) {
+      const aOwner = Object.prototype.hasOwnProperty.call(aStore, 'OnAppOverviewChange')
+        ? aStore
+        : (Object.getPrototypeOf(aStore) as Record<PropertyKey, unknown>);
+      if (aOwner && aOwner !== owner && typeof aOwner['OnAppOverviewChange'] === 'function') {
+        const aPatch = afterPatch(
+          aOwner,
+          'OnAppOverviewChange',
+          (args: unknown[], ret: unknown) => {
+            if (!deps.isEnabled('library-home')) return ret;
+            try {
+              const apps = args[0];
+              if (Array.isArray(apps)) {
+                for (const app of apps as Steam.AppOverview[]) {
+                  const id = toUnsigned(app?.appid);
+                  if (id !== undefined && isShortcutAppId(id)) enrich(app);
+                }
+              }
+            } catch (err) {
+              deps.reportError('library-home', err);
+            }
+            return ret;
+          },
+        );
+        appStoreUnpatch = aPatch.unpatch;
+      }
+    }
+  } catch {
+    /* best-effort: collectionStore.OnAppOverviewChange still covers overview updates */
+  }
+
   // OnAppOverviewChange only fires on subsequent changes, so apply to whatever
   // is already loaded. The app list fills in asynchronously during startup, so
   // this waits on it - deliberately NOT awaited, or plugin startup would block
@@ -147,7 +190,10 @@ export async function register(): Promise<VoidFunction | undefined> {
   void enrichLoadedApps();
 
   logger.info('Library grid patch registered.');
-  return patch.unpatch;
+  return () => {
+    patch.unpatch();
+    appStoreUnpatch?.();
+  };
 }
 
 /**
@@ -189,11 +235,16 @@ async function enrichLoadedApps(): Promise<void> {
 export async function refresh(appid?: number): Promise<void> {
   if (!deps.isEnabled('library-home')) return;
   if (typeof appid === 'number') {
-    if (!isShortcutAppId(appid)) return;
+    const id = toUnsigned(appid);
+    if (id === undefined || !isShortcutAppId(id)) return;
     try {
       const store = appStore();
-      const app = store?.m_mapApps?.get?.(appid) ?? store?.allApps?.find((a) => a?.appid === appid);
-      if (app && enrich(app)) notifyOverviewChanged(appid);
+      const signed = id | 0;
+      const app =
+        store?.m_mapApps?.get?.(id) ??
+        (signed !== id ? store?.m_mapApps?.get?.(signed) : undefined) ??
+        store?.allApps?.find((a) => toUnsigned(a?.appid) === id);
+      if (app && enrich(app)) notifyOverviewChanged(id);
     } catch (err) {
       deps.reportError('library-home', err);
     }

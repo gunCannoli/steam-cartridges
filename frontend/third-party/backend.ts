@@ -121,7 +121,7 @@ export const backend = {
   storeIconCache: (appid: number) => callBackend<{ entries: Record<string, string> }>("StoreIconCache", { appid }),
   storeIconCachePut: (appid: number, entries: Record<string, string>) => callBackend<{ kept: number; entries?: Record<string, string> }>("StoreIconCachePut", { appid, entries }),
   storeLogLine: (level: "info" | "warn" | "error", text: string) => callBackend<{ ok: boolean }>("StoreLogLine", { level, text }),
-  storeLogReport: (settings: Record<string, boolean | number>, full: boolean, part?: "base" | "stores") => callBackend<{ lines: number }>("StoreLogReport", { settings, full, part }),
+  storeLogReport: (settings: Record<string, boolean | number>, full: boolean, part?: "base" | "stores" | `store:${string}`) => callBackend<{ lines: number }>("StoreLogReport", { settings, full, part }),
   /** ADR-0129: the signed-in Xbox account's PC games not installed here, for the Cartridge page's link popup only. */
   storeOwnedXbox: () => callBackend<{ games: { key: string; title: string; inLibraryAs?: string }[]; signedIn: boolean; error?: string }>("StoreOwnedXbox"),
   /** The last installed-games list one store answered this or an earlier session, or undefined. */

@@ -347,10 +347,11 @@ function M._resolve(appid, ctx)
       if okF and type(res) == "table" and res.schema then
         local name = (source.name == "provided" and res.source) or res.answered_by or source.name
         M.tell_answer(appid, name, res.schema, res.unlocks, tried)
+        local cur = store.get_state(appid)
         return {
           status = "ok",
           source = name,
-          data = { schema = res.schema, unlocks = res.unlocks or {} },
+          data = { schema = res.schema, unlocks = res.unlocks or {}, disabled_groups = cur and cur.disabled_groups or {} },
           checkedAt = now_ms(),
         }, res
       end
@@ -461,7 +462,7 @@ function M.local_part(appid)
   -- one. Entries written before the source was stored are RetroAchievements' when their list is ("ra_<game>").
   local source = st.source
   if not source and type(st.schema_appid) == "string" and st.schema_appid:match("^ra_") then source = "retroachievements" end
-  return { status = "ok", source = source, data = { schema = st.schema, unlocks = st.unlocks or {} }, checkedAt = now_ms() }
+  return { status = "ok", source = source, data = { schema = st.schema, unlocks = st.unlocks or {}, disabled_groups = st.disabled_groups or {} }, checkedAt = now_ms() }
 end
 
 --- Every shortcut appid (a number) the store holds an entry for, with or without a schema. Disk only;

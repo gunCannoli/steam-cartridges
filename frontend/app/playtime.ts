@@ -4,6 +4,12 @@
 // refresh touches it) and here per game for the play bar (surfaces/game-info shows them in Steam's own stats).
 // Pure orchestration with injected dependencies; tests drive it with fakes.
 import type { PlaytimeEntry } from "../kernel/record";
+import { toUnsigned } from "../kernel/appid.ts";
+
+/** Normalize a shortcut appid (CEF/Steam can hand signed negative 32-bit ids) so Desktop and Big Picture hit the same key. */
+function normId(appid: number): number {
+    return toUnsigned(appid) ?? appid;
+}
 
 /** How often a running game's session is saved. */
 export const CHECKPOINT_MS = 5 * 60 * 1000;
@@ -74,8 +80,9 @@ export function createPlaytime(d: PlaytimeDeps): Playtime {
 
     function put(appid: number, e: PlaytimeEntry | undefined): void {
         if (!e) return;
-        totals.set(appid, e);
-        d.changed(appid);
+        const id = normId(appid);
+        totals.set(id, e);
+        d.changed(id);
     }
 
     async function save(appid: number, started: number): Promise<void> {
@@ -101,19 +108,26 @@ export function createPlaytime(d: PlaytimeDeps): Playtime {
     const gaveUp = new Set<number>();
 
     async function reload(): Promise<void> {
-        const all = (await d.load()) ?? {};
+        const all = await d.load();
         const steam = d.loadSteam ? await d.loadSteam() : undefined;
         loaded = true;
-        totals.clear();
-        for (const [k, e] of Object.entries(all)) if (e) totals.set(Number(k), e);
+        // Only replace totals when the backend answered: a failed/empty transient read must never wipe loaded totals and flicker to Steam's count.
+        if (all !== undefined) {
+            totals.clear();
+            for (const [k, e] of Object.entries(all)) {
+                const id = normId(Number(k));
+                if (e && Number.isFinite(id)) totals.set(id, e);
+            }
+        }
         if (steam) {
             steamLocal.clear();
             for (const [k, s] of Object.entries(steam)) {
+                const id = normId(Number(k));
                 const rawM = Number(s?.minutes);
                 const rawW = Number(s?.two_weeks);
                 const m = Number.isFinite(rawM) && rawM > 0 ? Math.floor(rawM) : 0;
                 const w = Number.isFinite(rawW) && rawW > 0 ? Math.floor(rawW) : 0;
-                if (m > 0) steamLocal.set(Number(k), { minutes: m, two_weeks: w });
+                if (m > 0 && Number.isFinite(id)) steamLocal.set(id, { minutes: m, two_weeks: w });
             }
         }
     }
@@ -152,11 +166,12 @@ export function createPlaytime(d: PlaytimeDeps): Playtime {
             const notify = new Set<number>([...totals.keys(), ...steamLocal.keys()]);
             for (const appid of notify) d.changed(appid);
         },
-        of: (appid) => (d.enabled() ? totals.get(appid) : undefined),
+        of: (appid) => (d.enabled() ? totals.get(normId(appid)) : undefined),
         overviewOf(appid) {
-            const s = steamLocal.get(appid);
+            const id = normId(appid);
+            const s = steamLocal.get(id);
             if (d.enabled()) {
-                const e = totals.get(appid);
+                const e = totals.get(id);
                 if (e) {
                     const twoWeeks =
                         e.two_weeks > 0
@@ -171,50 +186,54 @@ export function createPlaytime(d: PlaytimeDeps): Playtime {
             return undefined;
         },
         launched(appid) {
-            if (!d.enabled() || sessions.has(appid)) return;
-            sessions.set(appid, d.now());
+            const id = normId(appid);
+            if (!d.enabled() || sessions.has(id)) return;
+            sessions.set(id, d.now());
             ensureCheckpoint();
         },
         async quit(appid) {
-            const started = sessions.get(appid);
+            const id = normId(appid);
+            const started = sessions.get(id);
             if (started === undefined) return;
-            sessions.delete(appid);
+            sessions.delete(id);
             ensureCheckpoint();
-            await save(appid, started);
+            await save(id, started);
         },
         async setMinutes(appid, minutes) {
-            const e = await d.set(appid, Math.max(0, Math.round(minutes)));
-            put(appid, e);
+            const id = normId(appid);
+            const e = await d.set(id, Math.max(0, Math.round(minutes)));
+            put(id, e);
             return e;
         },
         adopt(appid, steam) {
+            const id = normId(appid);
             if (!d.enabled() || !loaded) return Promise.resolve(undefined);
-            const have = totals.get(appid);
+            const have = totals.get(id);
             if (have) return Promise.resolve(have);
-            const inflight = adopting.get(appid);
+            const inflight = adopting.get(id);
             if (inflight) return inflight;
-            if (gaveUp.has(appid)) return Promise.resolve(undefined);
-            const fromSensor = d.steamCounts().find((s) => s.appid === appid);
+            if (gaveUp.has(id)) return Promise.resolve(undefined);
+            const fromSensor = d.steamCounts().find((s) => normId(s.appid) === id);
             const minutes = Math.round(steam?.minutes ?? fromSensor?.minutes ?? 0);
             const last = steam?.last_played ?? fromSensor?.lastPlayed ?? 0;
             if (!(minutes > 0)) return Promise.resolve(undefined);
             const job = (async () => {
                 try {
-                    const added = await d.seed([{ appid, minutes, last_played: last, source: "steam" }]);
+                    const added = await d.seed([{ appid: id, minutes, last_played: last, source: "steam" }]);
                     await reload();
                     if (added) d.log(`playtime: seeded 1 game from Steam's own count once its page loaded`);
-                    const entry = totals.get(appid);
-                    if (!entry) gaveUp.add(appid);
-                    else d.changed(appid);
+                    const entry = totals.get(id);
+                    if (!entry) gaveUp.add(id);
+                    else d.changed(id);
                     return entry;
                 } catch (err) {
-                    gaveUp.add(appid);
+                    gaveUp.add(id);
                     throw err;
                 } finally {
-                    adopting.delete(appid);
+                    adopting.delete(id);
                 }
             })();
-            adopting.set(appid, job);
+            adopting.set(id, job);
             return job;
         },
         async importByName(games) {

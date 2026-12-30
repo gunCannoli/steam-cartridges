@@ -33,6 +33,7 @@ export function createLibraryHomeSurface(d: SurfaceDeps & Pick<typeof deps, "sta
         id: "library-home",
         touches: [
             "collectionStore.OnAppOverviewChange",
+            "appStore.OnAppOverviewChange",
             "AppOverview.rt_recent_activity_time",
             "AppOverview.rt_last_time_played_or_installed",
             "AppOverview.rt_last_time_played",

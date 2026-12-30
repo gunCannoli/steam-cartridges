@@ -136,15 +136,20 @@ export function createArtwork(deps: ArtworkDeps): ArtworkResolver {
             if (item) artUrls = assetUrlsFromItem(item);
         }
 
-        const res = await deps.backend.ensureFresh(appid, ["artwork"], {
-            title: deps.titleOf(appid) ?? "",
-            route,
-            identity,
-            artUrls,
-            allowSgdb: deps.allowSgdb(appid),
-            allowVndb: deps.allowVndb?.(appid) ?? false,
-        }, opts);
-        const raw = res.error ? undefined : (res.parts.artwork as Part<RawArtwork> | undefined);
+        let res: { error?: string; parts?: Record<string, unknown> };
+        try {
+            res = await deps.backend.ensureFresh(appid, ["artwork"], {
+                title: deps.titleOf(appid) ?? "",
+                route,
+                identity,
+                artUrls,
+                allowSgdb: deps.allowSgdb(appid),
+                allowVndb: deps.allowVndb?.(appid) ?? false,
+            }, opts);
+        } catch (err) {
+            res = { error: String((err as Error)?.message ?? err) };
+        }
+        const raw = res.error ? undefined : (res.parts?.artwork as Part<RawArtwork> | undefined);
 
         let part: Part<ArtworkPlan>;
         if (raw?.status === "ok" && raw.data) {

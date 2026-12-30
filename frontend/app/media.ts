@@ -76,19 +76,24 @@ export function createMedia(deps: MediaDeps): MediaResolver {
             deps.records.update(appid, { media: part });
             return part;
         }
-        const res = await deps.backend.ensureFresh(appid, ["media"], {
-            title: deps.titleOf(appid) ?? "",
-            route,
-            identity,
-            igdb_id: deps.records.get(appid)?.metadata?.data?.igdb_id,
-            ss_id: deps.records.get(appid)?.metadata?.data?.ss_id,
-            vndb_id: deps.records.get(appid)?.metadata?.data?.vndb_id,
-            allowWeb: deps.allowWeb(appid),
-            allowScreenscraper: deps.allowScreenscraper(appid),
-            allowVndb: deps.allowVndb?.(appid) ?? false,
-            cacheDays: cacheDays(),
-        }, { lane: "media" }); // community content may be slow; it never holds the page's own data (ADR-0060)
-        const raw = res.error ? undefined : (res.parts.media as Part<CommunityMedia> | undefined);
+        let res: { error?: string; parts?: Record<string, unknown> };
+        try {
+            res = await deps.backend.ensureFresh(appid, ["media"], {
+                title: deps.titleOf(appid) ?? "",
+                route,
+                identity,
+                igdb_id: deps.records.get(appid)?.metadata?.data?.igdb_id,
+                ss_id: deps.records.get(appid)?.metadata?.data?.ss_id,
+                vndb_id: deps.records.get(appid)?.metadata?.data?.vndb_id,
+                allowWeb: deps.allowWeb(appid),
+                allowScreenscraper: deps.allowScreenscraper(appid),
+                allowVndb: deps.allowVndb?.(appid) ?? false,
+                cacheDays: cacheDays(),
+            }, { lane: "media" }); // community content may be slow; it never holds the page's own data (ADR-0060)
+        } catch (err) {
+            res = { error: String((err as Error)?.message ?? err) };
+        }
+        const raw = res.error ? undefined : (res.parts?.media as Part<CommunityMedia> | undefined);
         let part: Part<CommunityMedia> = raw ?? { status: "error", message: res.error ?? "no media part" };
         if (part.status === "ok" && part.data) {
             const visible = visibleMedia(part.data, deps.toggles());

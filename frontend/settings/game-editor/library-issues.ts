@@ -4,12 +4,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { onSettingChange, setting, useSetting } from "../settings";
 import { onLibraryChanged } from "../library-events";
 import { backend } from "../../ports/backend";
-import type { GameMetadata } from "../../kernel/record";
+import { asList } from "../../kernel/lists";
+import type { AchievementGroupRecord, AchievementSchemaItem, GameMetadata } from "../../kernel/record";
 import { lookupStored, toUnsigned } from "../../kernel/appid";
 import { controllerFromPlatforms } from "../../domain/controller-platforms";
 import { gameIssues, fetched, inGroup, type IssueKey, type LibraryGroup } from "../../domain/game-issues";
 import { usePanelContext } from "../context";
 import { useSyncProgress } from "../sync-progress";
+
+/** One achievement set/group detected for a game (e.g. Base Game, RA subset, DLC set). */
+export interface AchievementGroupInfo {
+    id: number;
+    name: string;
+    count: number;
+    order: number;
+}
 
 /** A game's stored achievements, as the editor shows them. */
 export interface AchievementState {
@@ -17,6 +26,10 @@ export interface AchievementState {
     /** "retroachievements", "steam", "native_port", ... or "none" (marked by the user). */
     source?: string;
     total: number;
+    /** Detected achievement sets when the schema defines multiple sets; empty/undefined for single-set games. */
+    groups?: AchievementGroupInfo[];
+    /** Set/group IDs toggled off by the user. */
+    disabledGroups?: number[];
 }
 
 interface Loaded {
@@ -84,10 +97,36 @@ export function useLibraryIssues(only?: number): LibraryIssues {
                 if (native?.appid || parts?.provided?.data) next.storeData[key] = true;
                 const ach = parts?.achievements;
                 if (ach) {
+                    const achData = ach.data as { schema?: { total?: number; groups?: unknown; achievements?: unknown }; disabled_groups?: unknown } | undefined;
+                    const rawGroups = asList<AchievementGroupRecord>(achData?.schema?.groups);
+                    const rawItems = asList<AchievementSchemaItem>(achData?.schema?.achievements);
+                    const counts = new Map<number, number>();
+                    for (const item of rawItems) {
+                        const gid = typeof item?.group_id === "number" && Number.isFinite(item.group_id) ? item.group_id : 0;
+                        counts.set(gid, (counts.get(gid) ?? 0) + 1);
+                    }
+                    const seenG = new Set<number>();
+                    const groups: AchievementGroupInfo[] = [];
+                    for (const g of rawGroups) {
+                        if (!g || typeof g.id !== "number" || !Number.isFinite(g.id) || seenG.has(g.id)) continue;
+                        seenG.add(g.id);
+                        const count = counts.get(g.id) ?? 0;
+                        if (count === 0) continue;
+                        groups.push({
+                            id: g.id,
+                            name: typeof g.name === "string" && g.name.trim().length > 0 ? g.name.trim() : g.id === 0 ? "Base Game" : `Set ${g.id}`,
+                            count,
+                            order: typeof g.order === "number" && Number.isFinite(g.order) ? g.order : g.id,
+                        });
+                    }
+                    groups.sort((a, b) => a.order - b.order || a.id - b.id);
+                    const disabledGroups = asList<number>(achData?.disabled_groups).filter((n): n is number => typeof n === "number" && Number.isFinite(n));
                     next.achievements[key] = {
                         status: ach.status,
                         source: ach.source ?? ((ach.status as string) === "none" ? "none" : undefined),
-                        total: (ach.data as any)?.schema?.total ?? 0,
+                        total: achData?.schema?.total ?? 0,
+                        ...(groups.length > 1 ? { groups } : {}),
+                        ...(disabledGroups.length > 0 ? { disabledGroups } : {}),
                     };
                 }
             }

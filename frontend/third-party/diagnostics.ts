@@ -3,6 +3,7 @@
 // so a tester sends that one file and nothing else. There is no button: the settings panel stays clean.
 import { backend } from "./backend";
 import { setting } from "./settings/current";
+import { MORE_STORE_IDS } from "./settings/defaults";
 
 /** The settings as `name=yes/no|number` pairs (pure over `setting`). */
 export function settingsSummary(get: (k: any) => any = setting): Record<string, boolean | number> {
@@ -18,8 +19,14 @@ export function settingsSummary(get: (k: any) => any = setting): Record<string, 
 /** Start-up: the backend writes its [report] block (build, OS, every store, sign-ins) and these settings. */
 export function logReport(): void {
     void backend.storeLogReport(settingsSummary(), true, "base").catch(() => undefined);
-    // The per-store scans read every launcher's files (seconds on a cold start): a minute later, never in front of a page the user opens.
-    setTimeout(() => void backend.storeLogReport(settingsSummary(), true, "stores").catch(() => undefined), 60_000);
+    // The per-store scans read every launcher's files (seconds on a cold start): a minute later, one store per background call
+    // so view-lane EnsureFresh calls can always interleave between stores (ADR-0060 / Issue #16).
+    setTimeout(() => {
+        const summary = settingsSummary();
+        for (const id of MORE_STORE_IDS) {
+            void backend.storeLogReport(summary, true, `store:${id}`).catch(() => undefined);
+        }
+    }, 60_000);
 }
 
 let lastLogged = "";

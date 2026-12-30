@@ -207,15 +207,20 @@ export function createAchievements(deps: AchievementsDeps): AchievementsService 
         const identity = opts.native && !known?.data?.native
             ? { status: "ok" as const, data: { native: { appid: opts.native, source: "manual" as const } } }
             : known;
-        const res = await deps.backend.ensureFresh(appid, ["achievements"], {
-            title: deps.titleOf(appid) ?? "",
-            route,
-            identity,
-            hardcore: deps.hardcore(),
-            force: opts.force,
-            noNetwork: opts.noNetwork,
-        }, { lane: opts.lane ?? "view" });
-        const raw = res.error ? undefined : (res.parts.achievements as Part<AchievementSet> | undefined);
+        let res: { error?: string; parts?: Record<string, unknown> };
+        try {
+            res = await deps.backend.ensureFresh(appid, ["achievements"], {
+                title: deps.titleOf(appid) ?? "",
+                route,
+                identity,
+                hardcore: deps.hardcore(),
+                force: opts.force,
+                noNetwork: opts.noNetwork,
+            }, { lane: opts.lane ?? "view" });
+        } catch (err) {
+            res = { error: String((err as Error)?.message ?? err) };
+        }
+        const raw = res.error ? undefined : (res.parts?.achievements as Part<AchievementSet> | undefined);
         const part: Part<AchievementSet> = raw ?? { status: "error", message: res.error ?? "no achievements part" };
         // A disk-only answer without data (nothing stored yet) must not replace what the record holds.
         if (opts.noNetwork && !part.data) return part;

@@ -6,7 +6,7 @@ import type { GameMetadata, PlaytimeEntry } from "../../kernel/record";
 import type { Surface, SurfaceDeps } from "../../kernel/surface";
 import { deps } from "./deps";
 import { enrichGameDetails, revertGameDetails } from "./metadata";
-import { patchPlayBar, applyGameInfoDefault } from "./playbar";
+import { patchPlayBar, applyGameInfoDefault, notifyPlaytimeDetailsChanged } from "./playbar";
 import {
     enrichedAppIds,
     ensureAppOverviewHooked,
@@ -19,7 +19,7 @@ import {
     trackInstance,
 } from "./patch";
 
-export { applyGameInfoDefault };
+export { applyGameInfoDefault, notifyPlaytimeDetailsChanged };
 /** The description length setting changed: write every enriched game's description again at the new length (the page used to keep the old one until the app restarted). */
 export function reapplyDescriptions(): number {
     let n = 0;
@@ -83,6 +83,7 @@ export function createGameInfoSurface(
             // part `playbar` (its own kill switch; was a surface of its own until M10)
             "PlayBar.render",
             "PlayBar.props",
+            "AppDetailsStore.GetAppDetails#playtime",
         ],
         reads: ["identity", "metadata"],
         install() {

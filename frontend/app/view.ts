@@ -73,8 +73,8 @@ export function createView(deps: ViewDeps): View {
                 // ADR-0035: no network; each part answers from disk or "unsupported".
                 await deps.metadata.ensure(id, route, undefined);
                 await deps.artwork.ensure(id, route, undefined);
-                void deps.media.ensure(id, route, undefined);
-                void deps.achievements.ensure(id, route);
+                void deps.media.ensure(id, route, undefined).catch(() => undefined);
+                void deps.achievements.ensure(id, route).catch(() => undefined);
                 return;
             }
 
@@ -95,11 +95,13 @@ export function createView(deps: ViewDeps): View {
             const achDone = needsRefresh(ach) ? deps.achievements.ensure(id, route) : Promise.resolve(ach);
             await metaDone;
             await deps.artwork.ensure(id, route, identityPart);
-            void deps.media.ensure(id, route, identityPart); // a Steam match keeps Steam's own community content
+            void deps.media.ensure(id, route, identityPart).catch(() => undefined); // a Steam match keeps Steam's own community content
             void achDone.catch(() => undefined); // queued before artwork and media, in the view lane
+        } catch {
+            // Transport timeouts or unexpected failures must never escape as unhandled rejections (Issue #16).
         } finally {
             inflight.delete(id);
-            if (rerun.delete(id)) void onSourceView(id);
+            if (rerun.delete(id)) void onSourceView(id).catch(() => undefined);
         }
     }
 
@@ -109,8 +111,8 @@ export function createView(deps: ViewDeps): View {
             void deps.routing.waitForCollections().then(() => {
                 const list = [...deferred];
                 deferred.clear();
-                list.forEach((a) => void onSourceView(a));
-            });
+                list.forEach((a) => void onSourceView(a).catch(() => undefined));
+            }).catch(() => undefined);
         },
     };
 }

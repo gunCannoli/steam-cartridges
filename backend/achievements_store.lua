@@ -274,7 +274,34 @@ function M.get_state(shortcut_appid, native_appid)
     -- The source that wrote the unlocks when it is a synced store ("epic", "xbox"; ADR-0056), else nil.
     source = sc and sc.source or nil,
     schema_appid = sc and sc.schema_appid or nil,
+    disabled_groups = sc and sc.disabled_groups or {},
   }
+end
+
+--- Saves which achievement set/group IDs are disabled for a shortcut (e.g. RetroAchievements subsets or DLC sets).
+--- Passing an empty list clears the override. Returns { ok = true, disabled_groups = { ... } }.
+function M.set_disabled_groups(shortcut_appid, groups)
+  local s = load()
+  local sc_key = tostring(math.floor(tonumber(shortcut_appid) or 0))
+  local sc = s.shortcuts[sc_key]
+  if not sc then
+    sc = { unlocks = {} }
+    s.shortcuts[sc_key] = sc
+  end
+  local seen, clean = {}, {}
+  if type(groups) == "table" then
+    for _, v in ipairs(groups) do
+      local n = tonumber(v)
+      if n and n == math.floor(n) and not seen[n] then
+        seen[n] = true
+        clean[#clean + 1] = n
+      end
+    end
+  end
+  table.sort(clean)
+  sc.disabled_groups = #clean > 0 and clean or nil
+  save()
+  return { ok = true, disabled_groups = clean }
 end
 
 --- Emulator sources whose lists carry no rarity of their own (their global_pct is a per-grade default).

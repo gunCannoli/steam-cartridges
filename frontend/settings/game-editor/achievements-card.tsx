@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { DialogButton, Dropdown, Field } from "@steambrew/client";
 import { asList } from "../../kernel/lists";
 import { backend, type AchievementPackExplain, type AchievementPackInfo } from "../../ports/backend";
-import { ActionRow, ButtonRow, Card, ItemRow } from "../components";
+import { ActionRow, ButtonRow, Card, ItemRow, ToggleRow } from "../components";
 import { usePanelContext } from "../context";
 import type { AchievementState } from "./library-issues";
 import { achievementSources } from "./link-sources";
@@ -33,9 +33,21 @@ const SOURCE_NAMES: Record<string, string> = {
     battlenet: "Battle.net (through Exophase)",
 };
 
-function statusLine(state: AchievementState | undefined, waiting: boolean): string {
+function statusLine(state: AchievementState | undefined, waiting: boolean, disabledIds?: readonly number[]): string {
     if (state?.source === "none") return "Marked as having no achievements: achievement detection is off for it.";
-    if (state?.status === "ok" && state.total > 0) return `${state.total} achievements from ${SOURCE_NAMES[state.source ?? ""] ?? state.source ?? "a source"}.`;
+    if (state?.status === "ok" && state.total > 0) {
+        const src = SOURCE_NAMES[state.source ?? ""] ?? state.source ?? "a source";
+        const groups = state.groups ?? [];
+        const disabled = new Set(disabledIds ?? state.disabledGroups ?? []);
+        if (groups.length > 1 && disabled.size > 0) {
+            const active = groups.filter((g) => !disabled.has(g.id)).reduce((sum, g) => sum + g.count, 0);
+            const offCount = groups.filter((g) => disabled.has(g.id)).length;
+            if (offCount > 0) {
+                return `${active} of ${state.total} achievements active from ${src} (${offCount} ${offCount === 1 ? "set" : "sets"} disabled).`;
+            }
+        }
+        return `${state.total} achievements from ${src}.`;
+    }
     if (waiting) return "Achievement detection has not run for it yet.";
     return "No achievements found. Link the right game, or mark it as having none.";
 }
@@ -127,8 +139,38 @@ export function AchievementsCard({
     const [assignedPack, setAssignedPack] = useState(false);
     const [chosenId, setChosenId] = useState("ra");
     const [justLinked, setJustLinked] = useState(false);
+    const [disabledGroups, setDisabledGroups] = useState<number[]>(() => state?.disabledGroups ?? []);
+    const [savingGroups, setSavingGroups] = useState(false);
     const marked = state?.source === "none";
     const found = state?.status === "ok" && state.total > 0;
+    const sets = state?.groups && state.groups.length > 1 ? state.groups : [];
+
+    useEffect(() => {
+        setDisabledGroups(state?.disabledGroups ?? []);
+    }, [appid, state?.disabledGroups]);
+
+    const toggleSet = (groupId: number, enabled: boolean) => {
+        const nextSet = new Set(disabledGroups);
+        if (enabled) nextSet.delete(groupId);
+        else nextSet.add(groupId);
+        const next = [...nextSet].sort((a, b) => a - b);
+        setDisabledGroups(next);
+        setSavingGroups(true);
+        void backend
+            .setDisabledAchievementGroups(appid, next)
+            .then(async (res) => {
+                if (res?.ok === false) {
+                    setDisabledGroups(state?.disabledGroups ?? []);
+                    return;
+                }
+                await Promise.resolve(ctx.records.refreshAchievements?.(appid)).catch(() => undefined);
+                onDone();
+            })
+            .catch(() => {
+                setDisabledGroups(state?.disabledGroups ?? []);
+            })
+            .finally(() => setSavingGroups(false));
+    };
 
     useEffect(() => {
         let live = true;
@@ -177,9 +219,30 @@ export function AchievementsCard({
         <Card style={cardStyle}>
             <Missing on={missing || justLinked} variant={justLinked ? "success" : "error"}>
                 <ItemRow>
-                    <Field label="Achievements" description={statusLine(state, waiting)} bottomSeparator="none" />
+                    <Field label="Achievements" description={statusLine(state, waiting, disabledGroups)} bottomSeparator="none" />
                 </ItemRow>
             </Missing>
+            {found && sets.length > 1 && (
+                <>
+                    <ItemRow>
+                        <Field
+                            label="Achievement sets"
+                            description="Toggle individual sets on or off for this game"
+                            bottomSeparator="none"
+                        />
+                    </ItemRow>
+                    {sets.map((g) => (
+                        <ToggleRow
+                            key={g.id}
+                            label={g.name}
+                            description={`${g.count} ${g.count === 1 ? "achievement" : "achievements"}`}
+                            value={!disabledGroups.includes(g.id)}
+                            disabled={busy || savingGroups}
+                            onChange={(val) => toggleSet(g.id, val)}
+                        />
+                    ))}
+                </>
+            )}
             <PackLines
                 key={`${state?.source}:${state?.total}`}
                 appid={appid}

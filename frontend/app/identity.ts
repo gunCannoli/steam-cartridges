@@ -31,13 +31,18 @@ export function createIdentity(deps: IdentityDeps): IdentityResolver {
 
         const title = deps.titleOf(appid) ?? "";
         // The page waits for it: the view lane (ADR-0060).
-        const res = await deps.backend.ensureFresh(appid, ["identity"], {
-            title,
-            route,
-            owned: deps.owned(),
-        }, { lane: "view" });
+        let res: { error?: string; parts?: Record<string, unknown> };
+        try {
+            res = await deps.backend.ensureFresh(appid, ["identity"], {
+                title,
+                route,
+                owned: deps.owned(),
+            }, { lane: "view" });
+        } catch (err) {
+            res = { error: String((err as Error)?.message ?? err) };
+        }
 
-        const raw = res.error ? undefined : (res.parts.identity as Part<Identity> | undefined);
+        const raw = res.error ? undefined : (res.parts?.identity as Part<Identity> | undefined);
         const part: Part<Identity> = raw ?? { status: "error", message: res.error ?? "no identity part" };
 
         logger.info(`Identity ${appid}: ${part.status} ${part.data?.native ? part.data.native.appid : "-"}`);

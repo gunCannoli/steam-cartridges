@@ -35,38 +35,203 @@ end
 local EMULATORS = { "retroarch", "duckstation", "pcsx2", "dolphin", "primehack", "ppsspp", "flycast", "rpcs3", "shadps4" }
 local _emu_dirs, _emu_dirs_at = nil, 0
 
---- Emulator install folders found from the user's shortcuts (the folder of the first exe naming each emulator).
---- No machine-specific defaults: an emulator no shortcut runs is found only in its %APPDATA% / Documents defaults.
---- Cached for 60 s: credentials are read once per game page.
-function M.emulator_dirs()
-  if _emu_dirs and os.time() - _emu_dirs_at < 60 then return _emu_dirs end
-  local dirs = {}
-  local p_ok, p_paths = pcall(steam_paths.resolve)
-  if p_ok and p_paths and p_paths.shortcuts then
-    local s_ok, s_list = pcall(shortcuts.parse, p_paths.shortcuts)
-    if s_ok and type(s_list) == "table" then
-      for _, sc in ipairs(s_list) do
-        if type(sc.exe) == "string" then
-          -- Steam's exe field can hold a whole command line ("...\retroarch.exe" -L core rom): keep the program only.
-          local prog = sc.exe:match('^%s*"([^"]+)"') or sc.exe:match("^%s*(.-%.[eE][xX][eE])") or sc.exe
-          local es = prog:gsub("\\", "/")
-          local ed = es:match("^(.*)/[^/]+$")
-          if ed and #ed > 0 then
-            local low = es:lower()
-            for _, name in ipairs(EMULATORS) do
-              if not dirs[name] and low:find(name, 1, true) then dirs[name] = ed end
-            end
+--- Known files/folders inside an emulator directory that confirm a candidate folder (e.g. under Downloads or Program Files)
+--- is an actual install rather than an unrelated or empty directory.
+local EMU_MARKERS = {
+  retroarch   = { "retroarch.cfg", "retroarch.exe", "retroarch" },
+  duckstation = { "settings.ini", "duckstation-qt-x64-ReleaseLTCG.exe", "duckstation-nogui-x64-ReleaseLTCG.exe", "duckstation-qt.exe", "duckstation.exe", "duckstation-qt" },
+  pcsx2       = { "inis/PCSX2.ini", "portable.ini", "pcsx2-qt.exe", "pcsx2-qtx64.exe", "pcsx2-qtx64-avx2.exe", "pcsx2.exe", "pcsx2-qt", "pcsx2" },
+  dolphin     = { "Dolphin.exe", "portable.txt", "User/Config/Dolphin.ini", "dolphin-emu" },
+  primehack   = { "Dolphin.exe", "portable.txt", "User/Config/Dolphin.ini" },
+  ppsspp      = { "PPSSPPWindows64.exe", "PPSSPPWindows.exe", "memstick/PSP/SYSTEM/ppsspp.ini", "installed.txt", "PPSSPPSDL" },
+  flycast     = { "flycast.exe", "emu.cfg", "flycast" },
+  rpcs3       = { "rpcs3.exe", "rpcs3", "config.yml", "dev_hdd0/home/00000001/trophy" },
+  shadps4     = { "shadps4.exe", "shadPS4.exe", "shadps4", "config.toml", "user/config.toml", "user/trophy", "trophy" },
+}
+
+--- A line in the plugin log (plog.lua), tagged "retroachievements": why a game got, or did not get, its set.
+M.deps = M.deps or {}
+
+local function file_exists(p)
+  if not p or #p == 0 then return false end
+  if M.deps.file_exists then return M.deps.file_exists(p) == true end
+  local f = io.open(p, "rb")
+  if f then
+    f:close()
+    return true
+  end
+  return false
+end
+
+local function dir_exists(p)
+  if not p or #p == 0 then return false end
+  if M.deps.dir_exists then return M.deps.dir_exists(p) == true end
+  local ok_fs, fs = pcall(require, "fs")
+  if ok_fs and type(fs) == "table" and type(fs.is_directory) == "function" then
+    local ok, res = pcall(fs.is_directory, p)
+    return ok and res == true
+  end
+  return false
+end
+
+local function path_exists(p)
+  return file_exists(p) or dir_exists(p)
+end
+
+local function list_dir(p)
+  if not p or #p == 0 then return {} end
+  if M.deps.list_dir then return M.deps.list_dir(p) or {} end
+  local ok_fs, fs = pcall(require, "fs")
+  if ok_fs and type(fs) == "table" and type(fs.list) == "function" then
+    local ok, entries = pcall(fs.list, p)
+    if ok and type(entries) == "table" then return entries end
+  end
+  return {}
+end
+
+local function has_emu_marker(name, dir)
+  local markers = EMU_MARKERS[name]
+  if not markers then return dir_exists(dir) end
+  for _, rel in ipairs(markers) do
+    if path_exists(dir .. "/" .. rel) then return true end
+  end
+  return false
+end
+
+--- Scans immediate subdirectories of `root` (1 level only, no recursion) for undetected emulators.
+local function scan_root_for_emulators(root, dirs, require_marker)
+  if not root or #root == 0 or not dir_exists(root) then return end
+  local norm_root = root:gsub("\\", "/"):gsub("/+$", "")
+  for _, e in ipairs(list_dir(norm_root)) do
+    local child = tostring(type(e) == "table" and (e.name or e.path) or e):gsub("\\", "/"):match("([^/]+)$") or ""
+    if #child > 0 then
+      local low = child:lower()
+      for _, name in ipairs(EMULATORS) do
+        if not dirs[name] and low:find(name, 1, true) then
+          local full = norm_root .. "/" .. child
+          if dir_exists(full) and (not require_marker or has_emu_marker(name, full)) then
+            dirs[name] = full
           end
         end
       end
     end
   end
+end
+
+--- Clears the 60 s emulator_dirs cache (used by tests).
+function M.clear_emulator_dirs_cache()
+  _emu_dirs, _emu_dirs_at = nil, 0
+end
+
+--- Emulator install folders found from the user's shortcuts, sibling folders of those emulators, Steam's RetroArch install,
+--- and standard Windows install/download roots (1 level, marker-checked). Cached for 60 s.
+function M.emulator_dirs()
+  if not M.deps.no_cache and _emu_dirs and os.time() - _emu_dirs_at < 60 then return _emu_dirs end
+  local dirs = {}
+  local plat = require("platform")
+  local is_win = M.deps.is_windows ~= nil and M.deps.is_windows() or plat.is_windows()
+  local getenv = M.deps.getenv or plat.getenv
+
+  -- 1. Steam shortcuts (highest priority: the exact install the user launches).
+  local s_list = nil
+  local steam_root = nil
+  if M.deps.shortcuts then
+    s_list = M.deps.shortcuts()
+  else
+    local p_ok, p_paths = pcall(steam_paths.resolve)
+    if p_ok and p_paths then
+      steam_root = p_paths.steam_root
+      if p_paths.shortcuts then
+        local s_ok, parsed = pcall(shortcuts.parse, p_paths.shortcuts)
+        if s_ok and type(parsed) == "table" then s_list = parsed end
+      end
+    end
+  end
+  if M.deps.steam_root then steam_root = M.deps.steam_root() end
+
+  if type(s_list) == "table" then
+    for _, sc in ipairs(s_list) do
+      if type(sc.exe) == "string" then
+        -- Steam's exe field can hold a whole command line ("...\retroarch.exe" -L core rom): keep the program only.
+        local prog = sc.exe:match('^%s*"([^"]+)"') or sc.exe:match("^%s*(.-%.[eE][xX][eE])") or sc.exe
+        local es = prog:gsub("\\", "/")
+        local ed = es:match("^(.*)/[^/]+$")
+        if ed and #ed > 0 then
+          local low = es:lower()
+          for _, name in ipairs(EMULATORS) do
+            if not dirs[name] and low:find(name, 1, true) then dirs[name] = ed end
+          end
+        end
+      end
+    end
+  end
+
+  -- 2. Sibling folders of already-detected emulators (e.g. D:/Emulators/Dolphin -> finds D:/Emulators/shadPS4, PCSX2, RetroArch).
+  local parents, seen_parent = {}, {}
+  for _, ed in pairs(dirs) do
+    local parent = ed:match("^(.*)/[^/]+$")
+    if parent and #parent > 0 then
+      local key = is_win and parent:lower() or parent
+      if not seen_parent[key] then
+        seen_parent[key] = true
+        parents[#parents + 1] = parent
+      end
+    end
+  end
+  for _, parent in ipairs(parents) do
+    scan_root_for_emulators(parent, dirs, true)
+  end
+
+  -- 3. Steam's own RetroArch installation (steamapps/common/RetroArch, across Steam libraries).
+  if not dirs.retroarch and steam_root and #steam_root > 0 then
+    local sr = steam_root:gsub("\\", "/"):gsub("/+$", "")
+    local steam_libs = { sr }
+    local lf_text = (M.deps.read_file or utils.read_file)(sr .. "/steamapps/libraryfolders.vdf")
+    if type(lf_text) == "string" then
+      for p in lf_text:gmatch('"path"%s*"([^"]+)"') do
+        local norm = p:gsub("\\\\", "/"):gsub("\\", "/"):gsub("/+$", "")
+        if #norm > 0 and norm:lower() ~= sr:lower() then steam_libs[#steam_libs + 1] = norm end
+      end
+    end
+    for _, lib in ipairs(steam_libs) do
+      local ra_steam = lib .. "/steamapps/common/RetroArch"
+      if has_emu_marker("retroarch", ra_steam) then
+        dirs.retroarch = ra_steam
+        break
+      end
+    end
+  end
+
+  -- 4. Standard Windows install & download roots (1-level scan, marker-checked; no hardcoded drive letters).
+  if is_win then
+    local sysdrive = (getenv("SystemDrive") or ""):gsub("\\", "/"):gsub("/+$", "")
+    if not dirs.retroarch and #sysdrive > 0 then
+      for _, folder in ipairs({ "RetroArch-Win64", "RetroArch-Win32", "RetroArch" }) do
+        local cand = sysdrive .. "/" .. folder
+        if has_emu_marker("retroarch", cand) then
+          dirs.retroarch = cand
+          break
+        end
+      end
+    end
+    local pf = (getenv("ProgramFiles") or ""):gsub("\\", "/"):gsub("/+$", "")
+    local pf86 = (getenv("ProgramFiles(x86)") or ""):gsub("\\", "/"):gsub("/+$", "")
+    local localappdata = (getenv("LOCALAPPDATA") or ""):gsub("\\", "/"):gsub("/+$", "")
+    local userprofile = (getenv("USERPROFILE") or ""):gsub("\\", "/"):gsub("/+$", "")
+    local scan_roots = present(
+      #pf > 0 and pf,
+      #pf86 > 0 and pf86,
+      #localappdata > 0 and (localappdata .. "/Programs"),
+      #userprofile > 0 and (userprofile .. "/Downloads")
+    )
+    for _, root in ipairs(scan_roots) do
+      scan_root_for_emulators(root, dirs, true)
+    end
+  end
+
   _emu_dirs, _emu_dirs_at = dirs, os.time()
   return dirs
 end
-
---- A line in the plugin log (plog.lua), tagged "retroachievements": why a game got, or did not get, its set.
-M.deps = M.deps or {}
 
 --- Is RetroAchievements one of the user's sources? Nothing is fetched from it, and no ROM is looked up, unless the user added it
 --- (Settings > Achievements: settings.services.retroachievementsEnabled). With no settings stored at all the answer is yes, so an
@@ -96,16 +261,6 @@ local function count_keys(tbl)
   local c = 0
   for _ in pairs(tbl or {}) do c = c + 1 end
   return c
-end
-
-local function file_exists(p)
-  if not p or #p == 0 then return false end
-  local f = io.open(p, "rb")
-  if f then
-    f:close()
-    return true
-  end
-  return false
 end
 
 --- Parses standard INI text into a 2D map: data[section_name][key_name] = value
@@ -452,9 +607,16 @@ end
 --- Locate retroarch.cfg and parse credentials + paths
 function M.get_retroarch_config(override_dir)
   local target_key = override_dir or "default"
-  if _cached_ra_confs[target_key] then
+  if not M.deps.no_cache and _cached_ra_confs[target_key] then
     return _cached_ra_confs[target_key]
   end
+  local plat = require("platform")
+  local is_win = M.deps.is_windows ~= nil and M.deps.is_windows() or plat.is_windows()
+  local getenv = M.deps.getenv or plat.getenv
+  local read_file = M.deps.read_file or utils.read_file
+  local appdata = (getenv("APPDATA") or ""):gsub("\\", "/"):gsub("/+$", "")
+  local localappdata = (getenv("LOCALAPPDATA") or ""):gsub("\\", "/"):gsub("/+$", "")
+  local sysdrive = (getenv("SystemDrive") or ""):gsub("\\", "/"):gsub("/+$", "")
   local candidates = {}
   if override_dir and #override_dir > 0 then
     table.insert(candidates, override_dir .. "/retroarch.cfg")
@@ -463,17 +625,21 @@ function M.get_retroarch_config(override_dir)
   if ra_dir and ra_dir ~= override_dir then
     table.insert(candidates, ra_dir .. "/retroarch.cfg")
   end
-  table.insert(candidates, (require("platform").getenv("APPDATA") or "") .. "/RetroArch/retroarch.cfg")
+  if #appdata > 0 then table.insert(candidates, appdata .. "/RetroArch/retroarch.cfg") end
+  if #localappdata > 0 then table.insert(candidates, localappdata .. "/RetroArch/retroarch.cfg") end
+  if is_win and #sysdrive > 0 then
+    table.insert(candidates, sysdrive .. "/RetroArch-Win64/retroarch.cfg")
+    table.insert(candidates, sysdrive .. "/RetroArch-Win32/retroarch.cfg")
+    table.insert(candidates, sysdrive .. "/RetroArch/retroarch.cfg")
+  end
   -- Linux: any spelling/location (retroarch, .config, Flatpak ...).
-  for _, p in ipairs(require("platform").is_windows() and {} or require("platform").locate({ "RetroArch/retroarch.cfg" }, function() return false end)) do
+  for _, p in ipairs(is_win and {} or plat.locate({ "RetroArch/retroarch.cfg" }, function() return false end)) do
     table.insert(candidates, p)
   end
 
   local cfg_path = nil
   for _, p in ipairs(candidates) do
-    local f = io.open(p, "r")
-    if f then
-      f:close()
+    if file_exists(p) then
       cfg_path = p
       break
     end
@@ -481,12 +647,12 @@ function M.get_retroarch_config(override_dir)
 
   if not cfg_path then
     note_once(string.format("retroarch.cfg not found (%d places tried, os=%s): set RetroArch's folder in the shortcut's exe, or add your RetroAchievements key in Settings",
-      #candidates, require("platform").os_name()))
+      #candidates, plat.os_name()))
     return nil, "retroarch.cfg not found"
   end
 
   local base_dir = cfg_path:match("^(.*)[/\\][^/\\]+$") or "."
-  local text = utils.read_file(cfg_path)
+  local text = read_file(cfg_path)
   if not text then
     return nil, "cannot read retroarch.cfg"
   end
@@ -589,17 +755,18 @@ function M.get_credentials(exe_hint)
   end
 
   local function read_duckstation()
-    local candidates = {
+    local candidates = present(
       #exe_dir > 0 and (exe_dir .. "/settings.ini"),
       emu.duckstation and (emu.duckstation .. "/settings.ini"),
       #userprofile > 0 and (userprofile .. "/Documents/DuckStation/settings.ini"),
+      #userprofile > 0 and (userprofile .. "/OneDrive/Documents/DuckStation/settings.ini"),
       #appdata > 0 and (appdata .. "/DuckStation/settings.ini"),
-      #localappdata > 0 and (localappdata .. "/DuckStation/settings.ini"),
-    }
+      #localappdata > 0 and (localappdata .. "/DuckStation/settings.ini")
+    )
     linux_more(candidates, { "DuckStation/settings.ini" })
     for _, p in ipairs(candidates) do
       if p then
-        local text = utils.read_file(p)
+        local text = (M.deps.read_file or utils.read_file)(p)
         if text then
           local ini = M.parse_ini(text)
           local cheevos = ini["cheevos"] or ini["achievements"]
@@ -622,17 +789,18 @@ function M.get_credentials(exe_hint)
   end
 
   local function read_pcsx2()
-    local candidates = {
+    local candidates = present(
       #exe_dir > 0 and (exe_dir .. "/inis/PCSX2.ini"),
       emu.pcsx2 and (emu.pcsx2 .. "/inis/PCSX2.ini"),
       #userprofile > 0 and (userprofile .. "/Documents/PCSX2/inis/PCSX2.ini"),
+      #userprofile > 0 and (userprofile .. "/OneDrive/Documents/PCSX2/inis/PCSX2.ini"),
       #appdata > 0 and (appdata .. "/PCSX2/inis/PCSX2.ini"),
-      #localappdata > 0 and (localappdata .. "/PCSX2/inis/PCSX2.ini"),
-    }
+      #localappdata > 0 and (localappdata .. "/PCSX2/inis/PCSX2.ini")
+    )
     linux_more(candidates, { "PCSX2/inis/PCSX2.ini" })
     for _, p in ipairs(candidates) do
       if p then
-        local text = utils.read_file(p)
+        local text = (M.deps.read_file or utils.read_file)(p)
         if text then
           local ini = M.parse_ini(text)
           local cheevos = ini["achievements"]
@@ -655,7 +823,7 @@ function M.get_credentials(exe_hint)
   end
 
   local function read_dolphin()
-    local candidates = {
+    local candidates = present(
       #exe_dir > 0 and (exe_dir .. "/User/Config/RetroAchievements.ini"),
       #exe_dir > 0 and (exe_dir .. "/User/Config/Dolphin.ini"),
       emu.primehack and (emu.primehack .. "/User/Config/RetroAchievements.ini"),
@@ -666,11 +834,13 @@ function M.get_credentials(exe_hint)
       #appdata > 0 and (appdata .. "/Dolphin Emulator/Config/Dolphin.ini"),
       #userprofile > 0 and (userprofile .. "/Documents/Dolphin Emulator/Config/RetroAchievements.ini"),
       #userprofile > 0 and (userprofile .. "/Documents/Dolphin Emulator/Config/Dolphin.ini"),
-    }
+      #userprofile > 0 and (userprofile .. "/OneDrive/Documents/Dolphin Emulator/Config/RetroAchievements.ini"),
+      #userprofile > 0 and (userprofile .. "/OneDrive/Documents/Dolphin Emulator/Config/Dolphin.ini")
+    )
     linux_more(candidates, { "Dolphin Emulator/Config/RetroAchievements.ini", "Dolphin Emulator/Config/Dolphin.ini", "dolphin-emu/RetroAchievements.ini", "dolphin-emu/Dolphin.ini" })
     for _, p in ipairs(candidates) do
       if p then
-        local text = utils.read_file(p)
+        local text = (M.deps.read_file or utils.read_file)(p)
         if text then
           local ini = M.parse_ini(text)
           local cheevos = ini["achievements"]
@@ -1992,18 +2162,21 @@ end
 --- Returns detection and authentication status for all supported retro emulators
 function M.get_emulator_status()
   local list = {}
-  local appdata = (require("platform").getenv("APPDATA") or ""):gsub("\\", "/")
-  local localappdata = (require("platform").getenv("LOCALAPPDATA") or ""):gsub("\\", "/")
-  local userprofile = (require("platform").getenv("USERPROFILE") or ""):gsub("\\", "/")
+  local plat = require("platform")
+  local is_win = M.deps.is_windows ~= nil and M.deps.is_windows() or plat.is_windows()
+  local getenv = M.deps.getenv or plat.getenv
+  local read_file = M.deps.read_file or utils.read_file
+  local appdata = (getenv("APPDATA") or ""):gsub("\\", "/"):gsub("/+$", "")
+  local localappdata = (getenv("LOCALAPPDATA") or ""):gsub("\\", "/"):gsub("/+$", "")
+  local userprofile = (getenv("USERPROFILE") or ""):gsub("\\", "/"):gsub("/+$", "")
 
   local emu_dirs = M.emulator_dirs()
 
   --- Linux: the first of `rels` under any user root (any case, XDG, Flatpak), so an emulator is "detected" by its settings or
   --- data folder (the Windows spellings above are exact and never match there). Nothing on Windows.
-  local plat = require("platform")
   local function linux_find(rels)
-    if plat.is_windows() then return nil end
-    return plat.locate(rels, file_exists)[1]
+    if is_win then return nil end
+    return plat.locate(rels, path_exists)[1]
   end
 
   -- 1. RetroArch
@@ -2015,11 +2188,14 @@ function M.get_emulator_status()
   end
   local ra_dir = emu_dirs["retroarch"]
   local ra_conf = M.get_retroarch_config(ra_dir)
-  local ra_detected = (ra_conf ~= nil) or (ra_dir and file_exists(ra_dir .. "/retroarch.exe")) or (ra_dir and file_exists(ra_dir .. "/retroarch"))
-    or file_exists(appdata .. "/RetroArch/retroarch.exe") or false
+  local ra_detected = (ra_conf ~= nil)
+    or (ra_dir and has_emu_marker("retroarch", ra_dir))
+    or (#appdata > 0 and file_exists(appdata .. "/RetroArch/retroarch.exe"))
+    or (#localappdata > 0 and file_exists(localappdata .. "/RetroArch/retroarch.exe"))
+    or false
   local ra_auth = (ra_conf and ra_conf.username and #ra_conf.username > 0 and ra_conf.token and #ra_conf.token > 0) or false
   local ra_ls, ra_lh = nil, nil
-  if ra_detected then ra_ls, ra_lh = log_info("retroarch", ra_dir) end
+  if ra_detected then ra_ls, ra_lh = log_info("retroarch", ra_dir or (ra_conf and ra_conf.base_dir)) end
   table.insert(list, {
     name = "RetroArch",
     detected = ra_detected,
@@ -2029,16 +2205,17 @@ function M.get_emulator_status()
     log_state = ra_ls,
     log_hint = ra_lh,
     -- Shown in the emulator list: why a RetroArch that is there reads "not signed in" on this OS.
-    note = (ra_conf and not ra_auth and ra_conf.keychain_present and not plat.is_windows())
+    note = (ra_conf and not ra_auth and ra_conf.keychain_present and not is_win)
       and "Its login is in RetroArch's encrypted keychain, which this plugin can open on Windows only. Add your RetroAchievements key under Add source." or nil,
   })
 
   -- 2. DuckStation
   local duck_paths = present(
     emu_dirs["duckstation"] and (emu_dirs["duckstation"] .. "/settings.ini"),
-    userprofile .. "/Documents/DuckStation/settings.ini",
-    appdata .. "/DuckStation/settings.ini",
-    localappdata .. "/DuckStation/settings.ini",
+    #userprofile > 0 and (userprofile .. "/Documents/DuckStation/settings.ini"),
+    #userprofile > 0 and (userprofile .. "/OneDrive/Documents/DuckStation/settings.ini"),
+    #appdata > 0 and (appdata .. "/DuckStation/settings.ini"),
+    #localappdata > 0 and (localappdata .. "/DuckStation/settings.ini"),
     linux_find({ "DuckStation/settings.ini" })
   )
   local duck_found, duck_user, duck_auth, duck_p = false, nil, false, nil
@@ -2046,7 +2223,7 @@ function M.get_emulator_status()
     if p and file_exists(p) then
       duck_found = true
       duck_p = p
-      local text = utils.read_file(p)
+      local text = read_file(p)
       if text then
         local ini = M.parse_ini(text)
         local cheevos = ini["cheevos"] or ini["achievements"]
@@ -2060,7 +2237,7 @@ function M.get_emulator_status()
   end
   table.insert(list, {
     name = "DuckStation",
-    detected = duck_found or (emu_dirs["duckstation"] and file_exists(emu_dirs["duckstation"] .. "/duckstation-qt-x64-ReleaseLTCG.exe")) or (emu_dirs["duckstation"] and file_exists(emu_dirs["duckstation"] .. "/duckstation-nogui-x64-ReleaseLTCG.exe")) or false,
+    detected = duck_found or (emu_dirs["duckstation"] and has_emu_marker("duckstation", emu_dirs["duckstation"])) or false,
     path = duck_p or (emu_dirs["duckstation"]),
     username = duck_user,
     authenticated = duck_auth,
@@ -2069,9 +2246,10 @@ function M.get_emulator_status()
   -- 3. PCSX2
   local pcsx2_paths = present(
     emu_dirs["pcsx2"] and (emu_dirs["pcsx2"] .. "/inis/PCSX2.ini"),
-    userprofile .. "/Documents/PCSX2/inis/PCSX2.ini",
-    appdata .. "/PCSX2/inis/PCSX2.ini",
-    localappdata .. "/PCSX2/inis/PCSX2.ini",
+    #userprofile > 0 and (userprofile .. "/Documents/PCSX2/inis/PCSX2.ini"),
+    #userprofile > 0 and (userprofile .. "/OneDrive/Documents/PCSX2/inis/PCSX2.ini"),
+    #appdata > 0 and (appdata .. "/PCSX2/inis/PCSX2.ini"),
+    #localappdata > 0 and (localappdata .. "/PCSX2/inis/PCSX2.ini"),
     linux_find({ "PCSX2/inis/PCSX2.ini" })
   )
   local pcsx2_found, pcsx2_user, pcsx2_auth, pcsx2_p = false, nil, false, nil
@@ -2079,7 +2257,7 @@ function M.get_emulator_status()
     if p and file_exists(p) then
       pcsx2_found = true
       pcsx2_p = p
-      local text = utils.read_file(p)
+      local text = read_file(p)
       if text then
         local ini = M.parse_ini(text)
         local cheevos = ini["achievements"]
@@ -2093,7 +2271,7 @@ function M.get_emulator_status()
   end
   table.insert(list, {
     name = "PCSX2",
-    detected = pcsx2_found or (emu_dirs["pcsx2"] and file_exists(emu_dirs["pcsx2"] .. "/pcsx2-qtx64.exe")) or false,
+    detected = pcsx2_found or (emu_dirs["pcsx2"] and has_emu_marker("pcsx2", emu_dirs["pcsx2"])) or false,
     path = pcsx2_p or (emu_dirs["pcsx2"]),
     username = pcsx2_user,
     authenticated = pcsx2_auth,
@@ -2105,8 +2283,9 @@ function M.get_emulator_status()
     emu_dirs["dolphin"] and (emu_dirs["dolphin"] .. "/User/Config/Dolphin.ini"),
     emu_dirs["primehack"] and (emu_dirs["primehack"] .. "/User/Config/RetroAchievements.ini"),
     emu_dirs["primehack"] and (emu_dirs["primehack"] .. "/User/Config/Dolphin.ini"),
-    appdata .. "/Dolphin Emulator/Config/RetroAchievements.ini",
-    userprofile .. "/Documents/Dolphin Emulator/Config/RetroAchievements.ini",
+    #appdata > 0 and (appdata .. "/Dolphin Emulator/Config/RetroAchievements.ini"),
+    #userprofile > 0 and (userprofile .. "/Documents/Dolphin Emulator/Config/RetroAchievements.ini"),
+    #userprofile > 0 and (userprofile .. "/OneDrive/Documents/Dolphin Emulator/Config/RetroAchievements.ini"),
     linux_find({ "Dolphin Emulator/Config/RetroAchievements.ini", "Dolphin Emulator/Config/Dolphin.ini", "dolphin-emu/RetroAchievements.ini", "dolphin-emu/Dolphin.ini" })
   )
   local dol_found, dol_user, dol_auth, dol_p = false, nil, false, nil
@@ -2114,7 +2293,7 @@ function M.get_emulator_status()
     if p and file_exists(p) then
       dol_found = true
       dol_p = p
-      local text = utils.read_file(p)
+      local text = read_file(p)
       if text then
         local ini = M.parse_ini(text)
         local cheevos = ini["achievements"]
@@ -2126,7 +2305,10 @@ function M.get_emulator_status()
       break
     end
   end
-  local dol_detected = dol_found or (emu_dirs["dolphin"] and file_exists(emu_dirs["dolphin"] .. "/Dolphin.exe")) or (emu_dirs["primehack"] and file_exists(emu_dirs["primehack"] .. "/Dolphin.exe")) or false
+  local dol_detected = dol_found
+    or (emu_dirs["dolphin"] and has_emu_marker("dolphin", emu_dirs["dolphin"]))
+    or (emu_dirs["primehack"] and has_emu_marker("primehack", emu_dirs["primehack"]))
+    or false
   local dol_ls, dol_lh = nil, nil
   if dol_detected then dol_ls, dol_lh = log_info("dolphin", emu_dirs["dolphin"] or emu_dirs["primehack"]) end
   table.insert(list, {
@@ -2144,7 +2326,7 @@ function M.get_emulator_status()
     and els.settings_paths("ppsspp", emu_dirs["ppsspp"])
     or present(
       emu_dirs["ppsspp"] and (emu_dirs["ppsspp"] .. "/memstick/PSP/SYSTEM/ppsspp.ini"),
-      appdata .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini",
+      #appdata > 0 and (appdata .. "/PPSSPP/PSP/SYSTEM/ppsspp.ini"),
       linux_find({ "PPSSPP/PSP/SYSTEM/ppsspp.ini" })
     )
   local ppsspp_found, ppsspp_user, ppsspp_auth, ppsspp_p = false, nil, false, nil
@@ -2152,7 +2334,7 @@ function M.get_emulator_status()
     if p and file_exists(p) then
       ppsspp_found = true
       ppsspp_p = p
-      local text = utils.read_file(p)
+      local text = read_file(p)
       if text then
         local ini = M.parse_ini(text)
         local cheevos = ini["achievements"]
@@ -2164,7 +2346,7 @@ function M.get_emulator_status()
       break
     end
   end
-  local ppsspp_detected = ppsspp_found or (emu_dirs["ppsspp"] and file_exists(emu_dirs["ppsspp"] .. "/PPSSPPWindows64.exe")) or false
+  local ppsspp_detected = ppsspp_found or (emu_dirs["ppsspp"] and has_emu_marker("ppsspp", emu_dirs["ppsspp"])) or false
   local ppsspp_ls, ppsspp_lh = nil, nil
   if ppsspp_detected then ppsspp_ls, ppsspp_lh = log_info("ppsspp", emu_dirs["ppsspp"]) end
   table.insert(list, {
@@ -2194,14 +2376,16 @@ function M.get_emulator_status()
   -- 6. RPCS3 (PS3)
   local rpcs3_paths = present(
     emu_dirs["rpcs3"] and (emu_dirs["rpcs3"] .. "/dev_hdd0/home/00000001/trophy"),
-    appdata .. "/rpcs3/dev_hdd0/home/00000001/trophy",
+    #appdata > 0 and (appdata .. "/rpcs3/dev_hdd0/home/00000001/trophy"),
     emu_dirs["rpcs3"] and (emu_dirs["rpcs3"] .. "/rpcs3.exe"),
-    appdata .. "/rpcs3/rpcs3.exe",
+    emu_dirs["rpcs3"] and (emu_dirs["rpcs3"] .. "/rpcs3"),
+    #appdata > 0 and (appdata .. "/rpcs3/rpcs3.exe"),
+    #appdata > 0 and (appdata .. "/rpcs3/config.yml"),
     linux_find({ "rpcs3/dev_hdd0/home/00000001/trophy", "rpcs3/config.yml" })
   )
   local rpcs3_found, rpcs3_p = false, nil
   for _, p in ipairs(rpcs3_paths) do
-    if p and file_exists(p) then
+    if p and path_exists(p) then
       rpcs3_found = true
       rpcs3_p = p
       break
@@ -2219,17 +2403,27 @@ function M.get_emulator_status()
   local shad_paths = present(
     emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/user/trophy"),
     emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/home/1000/trophy"),
-    appdata .. "/shadps4/user/trophy",
-    appdata .. "/shadps4/home/1000/trophy",
-    localappdata .. "/shadps4/user/trophy",
+    emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/trophy"),
+    emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/user/config.toml"),
+    emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/config.toml"),
+    #appdata > 0 and (appdata .. "/shadPS4/user/trophy"),
+    #appdata > 0 and (appdata .. "/shadPS4/home/1000/trophy"),
+    #appdata > 0 and (appdata .. "/shadPS4/trophy"),
+    #appdata > 0 and (appdata .. "/shadPS4/config.toml"),
+    #appdata > 0 and (appdata .. "/shadPS4/user/config.toml"),
+    #localappdata > 0 and (localappdata .. "/shadPS4/user/trophy"),
+    #localappdata > 0 and (localappdata .. "/shadPS4/trophy"),
+    #localappdata > 0 and (localappdata .. "/shadPS4/config.toml"),
     emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/shadps4.exe"),
-    appdata .. "/shadps4/shadps4.exe",
-    localappdata .. "/shadps4/shadps4.exe",
-    linux_find({ "shadPS4/user/trophy", "shadPS4/home/1000/trophy", "shadPS4/user/config.toml" })
+    emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/shadPS4.exe"),
+    emu_dirs["shadps4"] and (emu_dirs["shadps4"] .. "/shadps4"),
+    #appdata > 0 and (appdata .. "/shadPS4/shadps4.exe"),
+    #localappdata > 0 and (localappdata .. "/shadPS4/shadps4.exe"),
+    linux_find({ "shadPS4/user/trophy", "shadPS4/home/1000/trophy", "shadPS4/trophy", "shadPS4/user/config.toml", "shadPS4/config.toml" })
   )
   local shad_found, shad_p = false, nil
   for _, p in ipairs(shad_paths) do
-    if p and file_exists(p) then
+    if p and path_exists(p) then
       shad_found = true
       shad_p = p
       break
@@ -2242,6 +2436,15 @@ function M.get_emulator_status()
     username = shad_found and "Local Trophy DB" or nil,
     authenticated = shad_found,
   })
+
+  -- Sensor: one concise line with booleans only (no paths, names or keys).
+  local summary = {}
+  local found_count = 0
+  for _, e in ipairs(list) do
+    if e.detected then found_count = found_count + 1 end
+    summary[#summary + 1] = string.format("%s=%s", e.name:lower():gsub("%s+.*", ""), e.detected and "yes" or "no")
+  end
+  note_once(string.format("emulator status: detected=%d/%d (%s, os=%s)", found_count, #list, table.concat(summary, " "), plat.os_name()))
 
   -- Check .env fallback
   local web_cfg = require("web_config")

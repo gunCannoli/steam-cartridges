@@ -204,6 +204,8 @@ export interface ArtworkUrls {
 export interface AchievementSet {
     schema: AchievementSchemaRecord;
     unlocks: Record<string, AchievementUnlockRecord>;
+    /** Achievement set/group IDs toggled off by the user in Properties > Cartridge (Lua empty table `{}` coerced via asList). */
+    disabled_groups?: number[];
 }
 /** One card of Steam's Community Content section (features plan F2, backend media_service.lua). */
 export interface MediaItem {

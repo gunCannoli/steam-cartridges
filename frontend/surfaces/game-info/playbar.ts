@@ -6,9 +6,9 @@ import { logger } from "../../logger";
 import { resolveOnce } from "../../steam/modules";
 import { declarePart } from "../../steam/parts";
 import { createPatchedOverview } from "../../steam/overview-proxy";
-import { isShortcutAppId } from "../../kernel/appid";
+import { isShortcutAppId, toUnsigned } from "../../kernel/appid";
 import { deps } from "./deps";
-import { ensureAppOverviewHooked, trackInstance } from "./patch";
+import { ensureAppOverviewHooked, getAppDetailsStore, trackInstance } from "./patch";
 
 const on = () => deps.isEnabled("playbar") && deps.isEnabled("game-info");
 
@@ -191,32 +191,101 @@ export function applyGameInfoDefault(): void {
  * not a copy: every other field, and MobX's tracking of them, stays Steam's. Steam's stores are never written, so Steam's own
  * details refresh cannot undo it. No tracked entry: Steam's details as they are.
  */
+const PLAYTIME_RAW = Symbol("nsga_playtime_raw");
 const detailsProxies = new WeakMap<object, { key: string; proxy: object }>();
-function withPlaytime(details: any, appid: unknown): any {
+
+/**
+ * Wraps Steam's AppDetails in a read-only Proxy carrying our tracked playtime (`nPlaytimeForever`,
+ * `nPlaytimeLastTwoWeeks`, `rtLastTimePlayed`). Unwraps any prior playtime proxy first so
+ * `GetAppDetails` + `PlayBar.props` never double-wrap or freeze stale values.
+ */
+export function withPlaytime(details: any, appid: unknown): any {
     if (!details || typeof details !== "object") return details;
-    const p = deps.playtimeOf(Number(appid));
+    const raw = (details as any)[PLAYTIME_RAW] ?? details;
+    const id = toUnsigned(appid);
+    if (id === undefined || !isShortcutAppId(id)) return raw;
+    const p = deps.playtimeOf(id);
     if (!p) {
         // Steam's details carry its own count for the game (loaded only once its page opens): adopt it, so Properties >
         // Cartridge and later sessions start from what this play bar shows. Shown as Steam's until the seed lands.
-        const minutes = Number(details.nPlaytimeForever);
+        const minutes = Number(raw.nPlaytimeForever);
         if (Number.isFinite(minutes) && minutes > 0) {
-            const last = Number(details.rtLastTimePlayed);
-            deps.playtimeAdopt(Number(appid), { minutes, last_played: Number.isFinite(last) ? last : 0 });
+            const last = Number(raw.rtLastTimePlayed);
+            deps.playtimeAdopt(id, { minutes, last_played: Number.isFinite(last) ? last : 0 });
         }
-        return details;
+        return raw;
     }
-    const key = `${p.minutes}:${p.last_played}`;
-    const cached = detailsProxies.get(details);
+    const twoWeeks = Number.isFinite(Number(p.two_weeks)) && Number(p.two_weeks) >= 0 ? Math.floor(Number(p.two_weeks)) : 0;
+    const key = `${p.minutes}:${twoWeeks}:${p.last_played}`;
+    const cached = detailsProxies.get(raw);
     if (cached && cached.key === key) return cached.proxy;
-    const proxy = new Proxy(details, {
+    const proxy = new Proxy(raw, {
         get(target, prop, receiver) {
+            if (prop === PLAYTIME_RAW) return target;
             if (prop === "nPlaytimeForever") return p.minutes;
-            if (prop === "rtLastTimePlayed" && p.last_played > 0) return p.last_played;
+            if (prop === "nPlaytimeLastTwoWeeks") return twoWeeks;
+            if (prop === "rtLastTimePlayed" && p.last_played > 0) {
+                const baseLast = Number(Reflect.get(target, prop, receiver === proxy ? target : receiver));
+                return Math.max(p.last_played, Number.isFinite(baseLast) ? baseLast : 0);
+            }
             return Reflect.get(target, prop, receiver === proxy ? target : receiver);
         },
     });
-    detailsProxies.set(details, { key, proxy });
+    detailsProxies.set(raw, { key, proxy });
     return proxy;
+}
+
+/** Notify MobX observers of `appDetailsStore.m_mapAppData` (Big Picture & Desktop `useAppDetails`) when playtime changes. */
+export function notifyPlaytimeDetailsChanged(appid?: number): void {
+    try {
+        const store = getAppDetailsStore();
+        const dataMap = store?.m_mapAppData?.data_;
+        if (!dataMap || typeof dataMap.get !== "function") return;
+        if (typeof appid === "number") {
+            const u = toUnsigned(appid);
+            if (u === undefined) return;
+            dataMap.get(u)?.reportChanged?.();
+            const signed = u | 0;
+            if (signed !== u) dataMap.get(signed)?.reportChanged?.();
+            return;
+        }
+        if (typeof dataMap.forEach === "function") {
+            dataMap.forEach((entry: any, key: any) => {
+                const u = toUnsigned(key);
+                if (u !== undefined && isShortcutAppId(u)) entry?.reportChanged?.();
+            });
+        }
+    } catch {
+        /* best-effort MobX notification */
+    }
+}
+
+/**
+ * Wrap `appDetailsStore.GetAppDetails` so Big Picture Mode App Details and every `useAppDetails(appid)`
+ * consumer see the exact same tracked playtime as Desktop's PlayBar (fixes Desktop vs Big Picture mismatch).
+ */
+function patchAppDetailsPlaytime(): void {
+    const store = getAppDetailsStore();
+    if (!store) return;
+    const proto = Object.getPrototypeOf(store);
+    if (!proto || proto.__nsga_playtime_details_hooked || typeof proto.GetAppDetails !== "function") return;
+    proto.__nsga_playtime_details_hooked = true;
+    const origGetAppDetails = proto.GetAppDetails;
+    proto.GetAppDetails = function (this: any, appId: number) {
+        const details = origGetAppDetails.call(this, appId);
+        if (!on() || !details) return details;
+        try {
+            const rawId = toUnsigned(appId);
+            if (rawId === undefined || !isShortcutAppId(rawId)) return details;
+            // Touch observable field so MobX tracks this read for reactive updates.
+            void details.nPlaytimeForever;
+            return withPlaytime(details, rawId);
+        } catch (err) {
+            deps.reportError("playbar", err);
+            return details;
+        }
+    };
+    logger.info("Successfully hooked appDetailsStore.GetAppDetails for Desktop/Big Picture playtime parity.");
 }
 
 /**
@@ -260,6 +329,7 @@ function hideOtherPlaytime(): void {
 
 export function patchPlayBar(): void {
     patchGameInfoStart();
+    patchAppDetailsPlaytime();
     const targetPlayBar = playBar();
     if (!targetPlayBar || targetPlayBar.__nsga_playbar_patched) return;
     targetPlayBar.__nsga_playbar_patched = true;
@@ -276,11 +346,8 @@ export function patchPlayBar(): void {
                     ensureAppOverviewHooked(overview);
                 }
                 if (overview && isShortcutOverview(overview)) {
-                    this.props = {
-                        ...this.props,
-                        overview: createPatchedOverview(overview),
-                        details: withPlaytime(this.props?.details, overview.appid),
-                    };
+                    // `hookPlayBarProps` already provides patched `overview` and `details` via the props getter;
+                    // mutating `this.props` here froze stale proxies onto `_nsga_raw_props` and caused playtime flicker.
                     hideOtherPlaytime();
                 }
             } catch (err) {
